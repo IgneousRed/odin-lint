@@ -79,7 +79,8 @@ local; there is no GitHub Actions workflow or hosted-check release prerequisite.
 ### Vendored launcher maintenance
 
 `scripts/dev` and `scripts/environment-exec.py` are unmodified vendored files
-from `nix-project-dev`. `nix-project-dev.lock.json` records their source version,
+from `nix-deps`, using the logical source name `nix-project-dev`.
+`nix-project-dev.lock.json` records their source version,
 exact commit and SHA-256 digests. Keep the lock in source exports alongside the
 executables. Activation reads neither this lock nor the owner repository; each
 project still owns its Nix recipes, profiles and source allowlist.
@@ -97,8 +98,9 @@ covered by the pinned owner's common suite.
 
 Use the Odin dev-2026-11a compiler commit `9a6991685`/`9a69916` documented in
 README. Use the locked environment through `scripts/dev`, which supplies the
-compiler with LLVM 23.1.6 on Apple Silicon macOS and the existing LLVM 22 recipe
-on Linux. Confirm it with `./scripts/dev odin version` and
+compiler from the pinned `nix-deps` input, with LLVM 23.1.6 on Apple Silicon
+macOS and the separate LLVM 22 recipe on Linux. Native Linux verification remains
+TODO. Confirm the selected compiler with `./scripts/dev odin version` and
 `./scripts/dev odin report`; see
 [fuzzing setup](fuzzing.md). Python tooling uses the standard library without an
 arbitrary minor-version support floor.

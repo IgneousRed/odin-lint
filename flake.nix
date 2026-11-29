@@ -2,21 +2,20 @@
   description = "Locked local tools and source-independent odin-lint package";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/619c39f6eac5d1ed6b8f073a9414baf7034b2356";
+    nix-deps.url = "github:IgneousRed/nix-deps/9c5fa45ce0e713b14e0b8bcde6bec9c666f67478";
+    nixpkgs.follows = "nix-deps/nixpkgs";
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nix-deps, nixpkgs }:
     let
       systems = [ "aarch64-darwin" "x86_64-linux" ];
       forSystems = nixpkgs.lib.genAttrs systems;
       environment = system: withFuzzer:
         assert !withFuzzer || system == "aarch64-darwin";
         let
-          pkgs = import nixpkgs { inherit system; };
-          toolchain = if system == "aarch64-darwin" then
-            import ./nix/llvm23/llvm23-toolchain.nix { inherit pkgs; }
-            else import ./nix/toolchain.nix { inherit pkgs; };
-          python = if system == "aarch64-darwin" then toolchain.python else pkgs.python3;
+          pkgs = nix-deps.lib.pkgs.${system};
+          toolchain = nix-deps.lib.toolchain.${system};
+          python = toolchain.python;
           fuzzSource = pkgs.callPackage ./nix/odin-fuzz-source.nix { };
           fuzzer = pkgs.callPackage ./nix/odin-fuzz-package.nix ({
             inherit (toolchain) odin llvmPackages;
@@ -45,6 +44,8 @@
           updates = {
             schema = 1;
             dependencies = [
+              { name = "nix-deps"; current = nix-deps.rev; kind = "github-revision";
+                repository = "IgneousRed/nix-deps"; ref = "main"; }
               { name = "nixpkgs"; current = nixpkgs.rev; kind = "github-revision";
                 repository = "NixOS/nixpkgs"; ref = "nixpkgs-unstable"; }
               { name = "odin"; current = toolchain.odin.version; kind = "github-release";

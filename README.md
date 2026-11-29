@@ -22,11 +22,15 @@ macOS 26 or later. Fuzzing requires macOS arm64 and
 `/usr/bin/sandbox-exec`. The flake also exposes the local compiler/test tools on
 Linux x86_64. The required macOS fuzz gate remains separate on that host.
 
-`flake.lock` locks nixpkgs. On Apple Silicon macOS, `nix/llvm23/` supplies the exact
-Odin source with LLVM 23.1.6 and rebuilt Python 3.15.2. Linux keeps the existing
-`nix/toolchain.nix` recipe with LLVM 22. Nix supplies Make, Git, Python and the
-matching LLVM tools. The macOS Git package uses the same rebuilt Python through
-the upstream package's interpreter override, preserving its existing features.
+`flake.lock` pins the shared [nix-deps](https://github.com/IgneousRed/nix-deps)
+toolchain and follows its exact nixpkgs input. On Apple Silicon macOS it supplies
+the exact Odin source with LLVM 23.1.6 and rebuilt Python 3.15.2. Linux keeps
+the shared LLVM 22 boundary and catalog Python 3.15; native Linux verification
+remains TODO. Nix supplies Make, Git, Python and matching LLVM tools. The macOS
+Git package uses the shared catalog's binary-cached build, preserving its
+upstream features without requiring a separate Rust/LLVM bootstrap.
+The reviewed platform recipes live upstream rather than in duplicate local
+copies; consumers must not override the shared nixpkgs input to claim reuse.
 There is no dependency on a Homebrew installation or a sibling checkout. The first
 command realizes the locked environment; later commands reuse the Nix store:
 

@@ -35,6 +35,7 @@ class PublicationTests(unittest.TestCase):
         allowed = GUARD["outgoing_allowed"]
         self.assertTrue(allowed("refs/heads/main", "refs/heads/main"))
         self.assertTrue(allowed("refs/tags/v0.7.7", "refs/tags/v0.7.7"))
+        self.assertTrue(allowed("refs/tags/v0.7.8", "refs/tags/v0.7.8"))
         self.assertTrue(allowed("refs/heads/main", "refs/heads/main", True))
         for name in ("refs/t3/local-recovery", "refs/original/main", "refs/backup/main",
                      "refs/heads/unapproved", "refs/tags/unapproved", "refs/tags/v0.7.6"):

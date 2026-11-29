@@ -1,8 +1,24 @@
 # Release notes
 
-## Unreleased
+## 0.7.8 — 2026-11-29
 
-Updates the optional pinned fuzzer to odin-fuzz 0.5.0 and forwards its supported
+Consumes the exact published `nix-deps` 0.1.1 shared toolchain instead of keeping
+duplicate platform recipes. The catalog follows that input, preserving the
+reviewed Odin compiler, SDK and platform compatibility boundaries. Updates the
+optional fuzzer to odin-fuzz 0.6.0 with its canonical unpatched package recipe.
+Git uses the shared catalog's cached package rather than bootstrapping a
+separate Rust/LLVM toolchain for that setup dependency.
+Compiler checks, self-lint, distribution checks and the macOS coverage fuzz gate
+remain required. Lint policy, all 27 rules and native CLI behavior are unchanged.
+
+Records launcher provenance in the source export without adding a runtime
+dependency on the lock or owner checkout. Bare launcher invocation enters the
+selected environment; stale-stage cleanup retains roots of live orphan commands
+and uncertain legacy stages. Private agent instructions never enter the Nix
+source snapshot. Offline byte/mode checks replace duplicated generic launcher
+fixtures while retaining consumer-specific capture and source/privacy checks.
+
+Forwards the fuzzer's supported
 positive target compiler thread count through `FUZZ_THREADS` or the direct
 driver's `--thread-count`. Verification records retain the selected count.
 

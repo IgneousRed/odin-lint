@@ -14,7 +14,7 @@ The canonical recipe is [nix/package.nix](../nix/package.nix). Copy it unchanged
 into the consuming project's Nix definitions as `odin-lint-package.nix`, then
 call it with an explicit locked payload and the shared compiler. The recipe may
 be newer than the payload: an older published source pin need not contain Nix
-files. For example, use this declaration for 0.7.7, replacing the revision and
+files. For example, use this declaration for 0.7.8, replacing the revision and
 hash placeholders with the full commit and source NAR hash from the verified
 published payload or release handoff:
 
@@ -24,7 +24,7 @@ published payload or release handoff:
 let
   owner = "IgneousRed";
   repo = "odin-lint";
-  version = "0.7.7";
+  version = "0.7.8";
   rev = "FULL_40_CHARACTER_COMMIT_SHA";
   hash = "sha256-BASE64_SOURCE_NAR_HASH";
 in {
