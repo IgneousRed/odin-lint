@@ -12,6 +12,7 @@ import sys
 
 PUBLIC_FILES = {".gitattributes", ".gitignore", "LICENSE", "Makefile",
                 "README.md", "VERSION", "flake.nix", "flake.lock", "odin-fuzz.json",
+                "nix-project-dev.lock.json",
                 "nix/llvm23/upstream/manifest.json"}
 PUBLIC_DIRECTORIES = {
     ".githooks": {""}, "docs": {".md"}, "src": {".odin"},

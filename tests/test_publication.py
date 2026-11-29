@@ -16,7 +16,7 @@ class PublicationTests(unittest.TestCase):
     def test_scopes_reject_reserved_and_unknown_paths(self):
         allowed = GUARD["allowed"]
         for private, accepted in ((False, ("src/functions/main.odin", "tests/fuzz/aliases.json",
-                                          "nix/llvm23/upstream/manifest.json")),
+                                          "nix/llvm23/upstream/manifest.json", "nix-project-dev.lock.json")),
                                   (True, ("todo/proposal.md", "experiments/graphs/README.md"))):
             for path in accepted:
                 self.assertTrue(allowed(path, private), path)

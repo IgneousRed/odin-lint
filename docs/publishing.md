@@ -76,6 +76,25 @@ local; there is no GitHub Actions workflow or hosted-check release prerequisite.
 
 ## Local toolchain and verification
 
+### Vendored launcher maintenance
+
+`scripts/dev` and `scripts/environment-exec.py` are unmodified vendored files
+from `nix-project-dev`. `nix-project-dev.lock.json` records their source version,
+exact commit and SHA-256 digests. Keep the lock in source exports alongside the
+executables. Activation reads neither this lock nor the owner repository; each
+project still owns its Nix recipes, profiles and source allowlist.
+
+For an update, run the owner's common launcher suite, then use its
+`scripts/sync update` command with an exact revision and a new review worktree outside this
+checkout. Review and integrate through the normal project checks. Never edit the
+vendored pair independently. `./scripts/dev python3 scripts/test-dev.py` checks
+their bytes and executable modes against the tracked lock offline, without Git
+or the owner checkout. It also retains this project's capture-root contract and
+stronger private-input and declared-shell checks; generic launcher behavior is
+covered by the pinned owner's common suite.
+
+### Compiler and project checks
+
 Use the Odin dev-2026-11a compiler commit `9a6991685`/`9a69916` documented in
 README. Use the locked environment through `scripts/dev`, which supplies the
 compiler with LLVM 23.1.6 on Apple Silicon macOS and the existing LLVM 22 recipe
