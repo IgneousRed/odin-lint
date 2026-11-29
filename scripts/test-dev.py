@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline vendored-launcher contract and odin-lint-only integration checks.
 
-The pinned nix-project-dev owner runs the common launcher suite. These checks
+The pinned nix-deps owner runs the common launcher suite. These checks
 need neither its checkout nor Git, and retain this consumer's stronger input
 exclusions and retained-capture contract.
 """

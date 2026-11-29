@@ -24,7 +24,7 @@ PRIVATE_ROOTS = {"README.md", ".gitignore"}
 PRIVATE_DIRECTORIES = {"todo": {".md"}, "reworks": {".md"}, "experiments": {".md", ".json"},
                        "instructions": {".md"}}
 RESERVED = {".private", ".local", ".work", ".vendor", ".git"}
-PUBLIC_REFS = {"refs/heads/main", "refs/tags/v0.7.7"}
+PUBLIC_REFS = {"refs/heads/main", "refs/tags/v0.7.7", "refs/tags/v0.7.8"}
 
 
 def outgoing_allowed(local_ref, remote_ref, private=False):

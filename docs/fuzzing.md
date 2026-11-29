@@ -50,11 +50,12 @@ realize the fuzzer. `make fuzz-prepare` needs only the declared compiler and may
 run without the fuzzer installed. Linux retains compiler-only preparation and
 obtains its required fuzz evidence from macOS.
 
-Nix packages odin-fuzz 0.5.0 at full commit
-`ed06f23bea76601e44efc9c5c13e42e54b1b9f14` from
+Nix packages odin-fuzz 0.6.0 at full commit
+`33fa44ac484609ca5ae831fbc05a74c5e99ead35` from
 [IgneousRed/odin-fuzz](https://github.com/IgneousRed/odin-fuzz), using the fixed
 source hash in `nix/odin-fuzz-source.nix` and its canonical Nix recipe, without
-patches. The canonical package owns the immutable scanner and tool paths;
+patches. It uses the same pinned `nix-deps` toolchain as this checkout.
+The canonical package owns the immutable scanner and tool paths;
 `scripts/fuzz.py` invokes the packaged CLI without cloning or managing a scanner
 cache. Upgrades are explicit changes to the Nix declarations. Each run copies the
 current `src`, `VERSION` and root `odin-fuzz.json` into `.work/fuzz/target`.
