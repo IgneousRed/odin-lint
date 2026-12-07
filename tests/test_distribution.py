@@ -130,6 +130,59 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(len(list(cache.iterdir())), 1)
 
     @unittest.skipUnless(os.name == "posix", "fixture tools use executable scripts")
+    def test_bootstrap_does_not_inherit_consumer_git_storage(self):
+        with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
+            root = Path(temporary).resolve()
+            source, consumer = root / "source", root / "consumer-repository"
+            for directory, content in ((source, "pinned source"), (consumer, "consumer source")):
+                (directory / "src").mkdir(parents=True)
+                (directory / "src/main.odin").write_text(content, encoding="utf-8")
+                subprocess.run(["git", "init", "--quiet", str(directory)], check=True)
+                subprocess.run(["git", "-C", str(directory), "add", "."], check=True)
+                subprocess.run(["git", "-C", str(directory), "-c", "user.name=Distribution Test",
+                                "-c", "user.email=distribution@example.invalid", "-c", "commit.gpgsign=false",
+                                "commit", "--quiet", "-m", "Snapshot"], check=True)
+            revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+            lock, compiler = root / "lock.json", root / "odin"
+            lock.write_text(json.dumps({"repository": "odin-lint-test/odin-lint", "revision": revision}), encoding="utf-8")
+            compiler.write_text("#!/usr/bin/env python3\n" + '''import sys
+from pathlib import Path
+if sys.argv[1] == "version":
+    print("odin version dev-2026-11:9a6991685")
+else:
+    assert Path("src/main.odin").read_text() == "pinned source"
+    out = Path(next(a[5:] for a in sys.argv if a.startswith("-out:")))
+    out.write_text("#!/usr/bin/env python3\\nprint('pinned source')\\n")
+    out.chmod(0o755)
+''', encoding="utf-8")
+            compiler.chmod(0o755)
+
+            def consumer_files():
+                return {path.relative_to(consumer): path.read_bytes()
+                        for path in consumer.rglob("*") if path.is_file()}
+
+            index_consumer = root / "consumer-index"
+            shutil.copytree(consumer, index_consumer)
+            for consumer, overrides in (
+                    (consumer, {"GIT_DIR": str(consumer / ".git"), "GIT_WORK_TREE": str(consumer)}),
+                    (index_consumer, {"GIT_INDEX_FILE": str(index_consumer / ".git/index")}),
+            ):
+                with self.subTest(overrides=tuple(overrides)):
+                    original = consumer_files()
+                    cache = root / (consumer.name + "-cache")
+                    environment = {**os.environ, "ODIN": str(compiler), "ODIN_LINT_CACHE": str(cache),
+                                   "ODIN_LINT_THREAD_COUNT": "1", "GIT_CONFIG_COUNT": "1",
+                                   "GIT_CONFIG_KEY_0": f"url.{source.as_uri()}.insteadOf",
+                                   "GIT_CONFIG_VALUE_0": "https://github.com/odin-lint-test/odin-lint.git",
+                                   "GIT_TERMINAL_PROMPT": "0", **overrides}
+                    result = subprocess.run([sys.executable, str(PROJECT / "scripts/run-odin-lint.py"), str(lock)],
+                                            cwd=consumer, env=environment, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, "pinned source\n")
+                    self.assertEqual(consumer_files(), original)
+                    self.assertEqual(len(list(cache.iterdir())), 1)
+
+    @unittest.skipUnless(os.name == "posix", "fixture tools use executable scripts")
     def test_concurrent_cold_requests_publish_one_complete_binary(self):
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             root = Path(temporary).resolve()
