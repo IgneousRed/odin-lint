@@ -45,6 +45,27 @@ walk_state_condition :: proc(check: ^State_Flow, visitor: ^ast.Visitor, expressi
 		no, yes = walk_state_condition(check, visitor, unary.expr)
 		return
 	}
+	if binary, ok := expression.derived.(^ast.Binary_Expr); ok && (binary.op.text == "==" || binary.op.text == "!=") {
+		for other, i in ([2]^ast.Expr{binary.right, binary.left}) {
+			value, known := literal_condition(other)
+			if !known {continue}
+			literal := unwrap_parens(other)
+			for {
+				unary, negated := literal.derived.(^ast.Unary_Expr)
+				if !negated {break}
+				literal = unwrap_parens(unary.expr)
+			}
+			if name, named := binding_name(literal); named {
+				ids, certain := lookup(check.r, name, check.r.node_scopes[literal], literal.pos.offset)
+				if !certain || len(ids) > 0 {continue}
+			}
+			// Comparing with a builtin Boolean preserves the operand's outcome,
+			// including skipped short-circuit calls. Shadowed names are not literals.
+			yes, no = walk_state_condition(check, visitor, binary.left if i == 0 else binary.right)
+			if value != (binary.op.text == "==") {yes, no = no, yes}
+			return
+		}
+	}
 	if binary, ok := expression.derived.(^ast.Binary_Expr); ok && (binary.op.text == "&&" || binary.op.text == "||") {
 		left_yes, left_no := walk_state_condition(check, visitor, binary.left)
 		depth, store_depth := check.branch_depth, check.store_depth

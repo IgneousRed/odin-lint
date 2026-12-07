@@ -65,12 +65,22 @@ def main():
         # Only a successful build is atomically published into the cache.
         with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as temporary:
             source = Path(temporary) / "source"
-            subprocess.run(["git", "init", "--quiet", str(source)], check=True, stdout=sys.stderr)
+            # Hooks may export the consumer's repository paths. Keep fetching
+            # and checkout private without losing transport/auth configuration.
+            git_environment = os.environ.copy()
+            for variable in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                             "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                             "GIT_SHALLOW_FILE", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_GRAFT_FILE"):
+                git_environment.pop(variable, None)
+            subprocess.run(["git", "init", "--quiet", str(source)],
+                           check=True, stdout=sys.stderr, env=git_environment)
             subprocess.run(["git", "-C", str(source), "fetch", "--quiet", "--depth=1", "--no-tags",
-                            "--", f"https://github.com/{repository}.git", revision], check=True, stdout=sys.stderr)
+                            "--", f"https://github.com/{repository}.git", revision],
+                           check=True, stdout=sys.stderr, env=git_environment)
             subprocess.run(["git", "-C", str(source), "checkout", "--quiet", "--detach", "FETCH_HEAD"],
-                           check=True, stdout=sys.stderr)
-            actual = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+                           check=True, stdout=sys.stderr, env=git_environment)
+            actual = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
+                                             text=True, env=git_environment).strip()
             if actual != revision:
                 raise ValueError(f"fetched revision {actual} does not match {revision}")
             built = Path(temporary) / binary.name

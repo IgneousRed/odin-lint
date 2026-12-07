@@ -43,8 +43,7 @@ source_role :: proc(path, source_root: string) -> (Role, bool) {
 	if err != .None {
 		return {}, false
 	}
-	rel, _ = strings.replace_all(rel, "\\", "/")
-	parts := strings.split_n(rel, "/", 2)
+	parts := strings.split_n(rel, filepath.SEPARATOR_STRING, 2)
 	role_names := ROLE_NAMES
 	for name, role in role_names {
 		if parts[0] == name {
