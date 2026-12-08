@@ -45,7 +45,7 @@ def locked_setup(require_fuzzer):
         profiles = ["fuzz"] if require_fuzzer else ["dev", "fuzz"]
         for profile in profiles:
             evaluation = subprocess.run(
-                [str(ROOT / "scripts" / "dev"), "--eval",
+                [str(ROOT / "tool" / "dev"), "--eval",
                  "packages." + systems[host] + "." + profile + "-environment.outPath",
                  "--raw", "--offline", "--option", "allow-import-from-derivation", "false"],
                 text=True, capture_output=True, env=exported)
@@ -75,7 +75,7 @@ def locked_setup(require_fuzzer):
         return exported
     except (OSError, ValueError, TypeError, KeyError) as error:
         raise SystemExit("Locked fuzz dependency setup unavailable: " + str(error)
-                         + ". Use ./scripts/dev make fuzz for exploration or ./scripts/dev make fuzz-prepare for preparation.") from error
+                         + ". Use ./tool/dev make fuzz for exploration or ./tool/dev make fuzz-prepare for preparation.") from error
 
 
 def source_revision(environment):
@@ -94,7 +94,7 @@ def prepare(environment):
     shutil.copytree(ROOT / "src", target / "src")
     for name in ("VERSION", "odin-fuzz.json"):
         shutil.copy2(ROOT / name, target / name)
-    for fixture in sorted((ROOT / "tests" / "fuzz").glob("*.json")):
+    for fixture in sorted((ROOT / "test" / "fuzz").glob("*.json")):
         for relative, text in json.loads(fixture.read_text()).items():
             path = target / "inputs" / fixture.stem / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -172,7 +172,7 @@ def main():
     summary_path = summaries.pop()
     summary = json.loads(summary_path.read_text())
     complete = summary_complete(summary, expected)
-    run(ROOT / "scripts" / "retain-nix-environment", summary_path.parent / "nix-environment", env=environment)
+    run(ROOT / "tool" / "retain-nix-environment", summary_path.parent / "nix-environment", env=environment)
     identity.update(process_exit=result.returncode, gate_passed=result.returncode == 0 and complete)
     summary_path.with_name("verification.json").write_text(json.dumps(identity, indent=2) + "\n")
     print("Fuzz summary:", summary_path, flush=True)

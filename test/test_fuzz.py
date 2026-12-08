@@ -14,7 +14,7 @@ from unittest import mock
 
 
 PROJECT = Path(__file__).resolve().parents[1]
-DRIVER = runpy.run_path(str(PROJECT / "scripts" / "fuzz.py"))
+DRIVER = runpy.run_path(str(PROJECT / "tool" / "fuzz.py"))
 
 
 def application(name):
@@ -30,8 +30,8 @@ class FuzzGateTests(unittest.TestCase):
             root = Path(temporary)
             (root / "src").mkdir()
             (root / "src/main.odin").write_text("package src\n")
-            (root / "tests/fuzz").mkdir(parents=True)
-            (root / "tests/fuzz/example.json").write_text(json.dumps({"src/main.odin": "package src\n"}))
+            (root / "test/fuzz").mkdir(parents=True)
+            (root / "test/fuzz/example.json").write_text(json.dumps({"src/main.odin": "package src\n"}))
             for name in ("VERSION", "odin-fuzz.json"):
                 (root / name).write_text("{}\n")
             with mock.patch.dict(prepare.__globals__, ROOT=root, WORK=root / "work", run=mock.Mock()) as namespace:
@@ -51,10 +51,10 @@ class FuzzGateTests(unittest.TestCase):
             cwd=PROJECT, env=os.environ | {"PROJECT_NIX_ENVIRONMENT": str(PROJECT)},
             text=True, capture_output=True, check=True)
         flags = os.environ.get("ODIN_FLAGS", "-thread-count:2")
-        activation = f'./scripts/dev --profile fuzz env ODIN_FLAGS="{flags}" inert-python scripts/fuzz.py'
+        activation = f'./tool/dev --profile fuzz env ODIN_FLAGS="{flags}" inert-python tool/fuzz.py'
         self.assertIn(activation, result.stdout)
         self.assertIn("--thread-count 1", result.stdout)
-        self.assertLess(result.stdout.index(".work/build/odin-lint --root . src tests"),
+        self.assertLess(result.stdout.index(".work/build/odin-lint --root . src test"),
                         result.stdout.index(activation))
 
     def test_every_configured_launch_must_be_present_once(self):
@@ -171,7 +171,7 @@ class LockedDependencyTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(dir=PROJECT / ".work")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name) / "source archive with spaces"
-        (self.root / "scripts").mkdir(parents=True)
+        (self.root / "tool").mkdir(parents=True)
         self.store = self.root / "fixture-store"
         self.environment = self.store / "locked-environment"
         (self.environment / "bin").mkdir(parents=True)
@@ -196,10 +196,10 @@ class LockedDependencyTests(unittest.TestCase):
                             {key: value for key, value in self.variables.items() if key != "ODIN_FUZZ"})
         (self.root / "selected-environment").write_text(str(self.environment) + "\n")
         (self.root / "selected-dev-environment").write_text(str(self.development) + "\n")
-        launcher = self.root / "scripts" / "dev"
+        launcher = self.root / "tool" / "dev"
         launcher.write_text('''#!/bin/sh
 set -eu
-project=${0%/scripts/dev}
+project=${0%/tool/dev}
 printf '%s\\n' "$@" > "$project/eval-arguments"
 printf '%s' "$PATH" > "$project/eval-path"
 case "$2" in
@@ -274,7 +274,7 @@ printf '%s' "$selected"
             self.setup(True)
 
     def test_unavailable_nix_evaluation_fails_closed(self):
-        (self.root / "scripts" / "dev").write_text('#!/bin/sh\nexit 7\n')
+        (self.root / "tool" / "dev").write_text('#!/bin/sh\nexit 7\n')
         with self.assertRaisesRegex(SystemExit, "does not match this checkout"):
             self.setup(True)
 
@@ -311,8 +311,8 @@ printf '%s' "$selected"
         self.assertFalse(Path(self.variables["ODIN_FUZZ"] + ".observed").exists())
 
     def test_direct_archive_driver_refuses_without_locked_setup(self):
-        driver = self.root / "scripts" / "fuzz.py"
-        driver.write_bytes((PROJECT / "scripts" / "fuzz.py").read_bytes())
+        driver = self.root / "tool" / "fuzz.py"
+        driver.write_bytes((PROJECT / "tool" / "fuzz.py").read_bytes())
         result = subprocess.run([sys.executable, "-I", str(driver), "--prepare-only"],
                                 env={}, cwd=self.root, text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)

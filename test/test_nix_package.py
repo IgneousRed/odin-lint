@@ -32,7 +32,7 @@ class CanonicalPackageTests(unittest.TestCase):
         if host not in systems:
             raise unittest.SkipTest("No advertised Nix package for this host")
         cls.build_phase = subprocess.check_output(
-            [str(ROOT / "scripts/dev"), "--eval", "packages." + systems[host] + ".default.buildPhase",
+            [str(ROOT / "tool/dev"), "--eval", "packages." + systems[host] + ".default.buildPhase",
              "--raw", "--offline", "--option", "allow-import-from-derivation", "false"],
             cwd=ROOT, text=True)
 

@@ -17,8 +17,8 @@ import tempfile
 import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
-SCRIPTS = PROJECT / 'scripts'
-LAUNCHERS = ('scripts/dev', 'scripts/environment-exec.py')
+SCRIPTS = PROJECT / 'tool'
+LAUNCHERS = ('tool/dev', 'tool/environment-exec.py')
 LOCK = 'nix-project-dev.lock.json'
 
 
@@ -33,7 +33,7 @@ class VendoredLauncherTests(unittest.TestCase):
         self.assertRegex(metadata['version'], r'^[0-9]+[.][0-9]+[.][0-9]+$')
         self.assertRegex(metadata['revision'], r'^[0-9a-f]{40}$')
         self.assertEqual(set(metadata['sha256']), set(LAUNCHERS))
-        self.assertFalse((root / 'scripts').is_symlink())
+        self.assertFalse((root / 'tool').is_symlink())
         for name in LAUNCHERS:
             path = root / name
             self.assertRegex(metadata['sha256'][name], r'^[0-9a-f]{64}$')
@@ -48,7 +48,7 @@ class VendoredLauncherTests(unittest.TestCase):
     def test_contract_rejects_content_and_mode_drift(self):
         with tempfile.TemporaryDirectory(prefix='launcher-lock-') as temporary:
             root = Path(temporary)
-            (root / 'scripts').mkdir()
+            (root / 'tool').mkdir()
             shutil.copy2(PROJECT / LOCK, root / LOCK)
             for name in LAUNCHERS:
                 shutil.copy2(PROJECT / name, root / name)
@@ -74,12 +74,12 @@ class ConsumerLauncherTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name).resolve()
         self.project = self.directory / 'source archive with spaces'
-        (self.project / 'scripts').mkdir(parents=True)
+        (self.project / 'tool').mkdir(parents=True)
         (self.project / 'nix').mkdir()
         (self.project / 'code').mkdir()
         (self.project / 'code/input.txt').write_text('synthetic input\n')
         for name in ('dev', 'environment-exec.py', 'retain-nix-environment'):
-            shutil.copy2(SCRIPTS / name, self.project / 'scripts' / name)
+            shutil.copy2(SCRIPTS / name, self.project / 'tool' / name)
         (self.project / 'flake.nix').write_text('{}\n')
         (self.project / 'flake.lock').write_text('{}\n')
         (self.project / 'nix/source-files').write_text('code\n')
@@ -110,19 +110,16 @@ ln -s "$5" "$2"
         }
 
     def test_nested_reserved_directories_and_instruction_inputs_fail_before_nix(self):
-        for name in ('.private', '.local', '.work', '.vendor', 'AGENTS.md'):
+        for name in ('.private', '.local', '.work'):
             with self.subTest(name=name):
                 path = self.project / 'code' / name
-                if name == 'AGENTS.md':
-                    path.write_text('synthetic private instructions\n')
-                else:
-                    path.mkdir()
-                    (path / 'input.txt').write_text('synthetic private input\n')
+                path.mkdir()
+                (path / 'input.txt').write_text('synthetic private input\n')
                 for entry in ('code', 'code/' + name):
                     with self.subTest(entry=entry):
                         (self.project / 'nix/source-files').write_text(entry + '\n')
                         result = subprocess.run(
-                            [str(self.project / 'scripts/dev'), '--eval', 'packages.fixture.version', '--raw'],
+                            [str(self.project / 'tool/dev'), '--eval', 'packages.fixture.version', '--raw'],
                             cwd=self.directory, env=self.exported, text=True, capture_output=True, timeout=10)
                         self.assertEqual(result.returncode, 2, result.stderr)
                         self.assertFalse(self.nix_arguments.exists())
@@ -141,7 +138,7 @@ ln -s "$5" "$2"
             'schema': 1, 'variables': {'SHELL': str(shell), 'LOCKED_TOOL': '/nix/store/locked tool'},
             'unset': []}))
         result = subprocess.run(
-            [sys.executable, '-I', str(self.project / 'scripts/environment-exec.py'),
+            [sys.executable, '-I', str(self.project / 'tool/environment-exec.py'),
              str(self.project), str(self.environment), str(self.tools / 'nix')],
             cwd=self.directory, env=self.exported | {'SHELL': '/does-not-exist'},
             input='kept stdin\n', text=True, capture_output=True, timeout=10)
@@ -153,7 +150,7 @@ ln -s "$5" "$2"
         capture = self.directory / 'new capture'
         capture.mkdir()
         link = capture / 'nix-environment'
-        command = [str(self.project / 'scripts/retain-nix-environment'), str(link)]
+        command = [str(self.project / 'tool/retain-nix-environment'), str(link)]
         result = subprocess.run(command, env=self.exported, text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(link.resolve(), self.environment)

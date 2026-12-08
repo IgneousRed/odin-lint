@@ -1,10 +1,6 @@
-AGENTS.md export-ignore
-**/AGENTS.md export-ignore
 .private export-ignore
 .local export-ignore
 .work export-ignore
-.vendor export-ignore
 **/.private export-ignore
 **/.local export-ignore
 **/.work export-ignore
-**/.vendor export-ignore
