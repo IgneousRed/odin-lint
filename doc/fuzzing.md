@@ -50,8 +50,8 @@ realize the fuzzer. `make fuzz-prepare` needs only the declared compiler and may
 run without the fuzzer installed. Linux retains compiler-only preparation and
 obtains its required fuzz evidence from macOS.
 
-Nix packages odin-fuzz 0.7.0 at full commit
-`c76c31cda00c32c5bc3a5b39a79408be718c163f` from
+Nix packages odin-fuzz 0.7.1 at full commit
+`3dcac262fd40b90ff08cc287472c6eab8d379311` from
 [IgneousRed/odin-fuzz](https://github.com/IgneousRed/odin-fuzz), using the fixed
 source hash in `nix/odin-fuzz-source.nix` and the canonical Nix recipe imported from that same source, without
 patches. It uses the same pinned `nix-deps` toolchain as this checkout.

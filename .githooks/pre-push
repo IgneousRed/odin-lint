@@ -7,7 +7,7 @@ esac
 root=$(git rev-parse --show-toplevel)
 while read -r local_ref local_sha remote_ref remote_sha; do
     case "$local_ref:$remote_ref" in
-        refs/heads/main:refs/heads/main|refs/tags/v0.7.7:refs/tags/v0.7.7|refs/tags/v0.7.8:refs/tags/v0.7.8|refs/tags/v0.8.0:refs/tags/v0.8.0) ;;
+        refs/heads/main:refs/heads/main|refs/tags/v0.7.7:refs/tags/v0.7.7|refs/tags/v0.7.8:refs/tags/v0.7.8|refs/tags/v0.8.0:refs/tags/v0.8.0|refs/tags/v0.8.1:refs/tags/v0.8.1) ;;
         *) printf '%s\n' 'Push refused: unapproved outgoing ref.' >&2; exit 2 ;;
     esac
     [ "$local_sha" != 0000000000000000000000000000000000000000 ] || continue
