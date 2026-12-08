@@ -1,5 +1,5 @@
 #+private file
-package tests
+package test
 
 // -------------------------------- Imports --------------------------------
 

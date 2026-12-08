@@ -71,7 +71,7 @@ class DistributionTests(unittest.TestCase):
             (consumer / "src").mkdir(parents=True)
             runner = consumer / "tools" / "run-odin-lint.py"
             runner.parent.mkdir()
-            shutil.copyfile(PROJECT / "scripts" / "run-odin-lint.py", runner)
+            shutil.copyfile(PROJECT / "tool" / "run-odin-lint.py", runner)
             lock = consumer / "odin-lint.lock.json"
             lock.write_text(json.dumps({"repository": "odin-lint-test/odin-lint", "revision": revision}), encoding="utf-8")
             program = consumer / "src" / "main.odin"
@@ -175,7 +175,7 @@ else:
                                    "GIT_CONFIG_KEY_0": f"url.{source.as_uri()}.insteadOf",
                                    "GIT_CONFIG_VALUE_0": "https://github.com/odin-lint-test/odin-lint.git",
                                    "GIT_TERMINAL_PROMPT": "0", **overrides}
-                    result = subprocess.run([sys.executable, str(PROJECT / "scripts/run-odin-lint.py"), str(lock)],
+                    result = subprocess.run([sys.executable, str(PROJECT / "tool/run-odin-lint.py"), str(lock)],
                                             cwd=consumer, env=environment, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, "pinned source\n")
@@ -218,7 +218,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
             environment = {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
                            "ODIN": str(compiler), "ODIN_LINT_CACHE": str(cache), "TEST_READY": str(ready),
                            "ODIN_LINT_THREAD_COUNT": "1"}
-            command = [sys.executable, str(PROJECT / "scripts/run-odin-lint.py"), str(lock)]
+            command = [sys.executable, str(PROJECT / "tool/run-odin-lint.py"), str(lock)]
             children = [subprocess.Popen(command, env=environment, stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, text=True) for _ in range(2)]
             try:
@@ -243,7 +243,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop("ODIN_LINT_THREAD_COUNT", None)
-        runner = runpy.run_path(str(PROJECT / "scripts/run-odin-lint.py"))
+        runner = runpy.run_path(str(PROJECT / "tool/run-odin-lint.py"))
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             root = Path(temporary).resolve()
             compiler, lock = root / "compiler", root / "lock.json"
@@ -293,7 +293,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
                         selected()
 
     def test_invalid_thread_selection_fails_before_compiler_or_cache_use(self):
-        runner = runpy.run_path(str(PROJECT / "scripts/run-odin-lint.py"))
+        runner = runpy.run_path(str(PROJECT / "tool/run-odin-lint.py"))
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             root = Path(temporary)
             lock = root / "lock.json"
@@ -309,7 +309,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
                     self.assertFalse((root / ".work").exists())
 
     def test_compiler_pin_is_enforced_before_cache_or_git_use(self):
-        runner = runpy.run_path(str(PROJECT / "scripts" / "run-odin-lint.py"))
+        runner = runpy.run_path(str(PROJECT / "tool" / "run-odin-lint.py"))
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             root = Path(temporary)
             lock = root / "odin-lint.lock.json"
@@ -329,7 +329,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
                     self.assertFalse((root / ".work").exists())
 
     def test_documented_compiler_identity_forms_reuse_a_cached_binary(self):
-        runner = runpy.run_path(str(PROJECT / "scripts" / "run-odin-lint.py"))
+        runner = runpy.run_path(str(PROJECT / "tool" / "run-odin-lint.py"))
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             root = Path(temporary)
             lock = root / "odin-lint.lock.json"
@@ -346,7 +346,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
                     self.assertEqual(execute.call_args[0][0][-1], "--version")
 
     def test_abnormal_analyzer_exit_is_reported_as_analysis_failure(self):
-        runner = runpy.run_path(str(PROJECT / "scripts" / "run-odin-lint.py"))
+        runner = runpy.run_path(str(PROJECT / "tool" / "run-odin-lint.py"))
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             lock = Path(temporary) / "odin-lint.lock.json"
             lock.write_text(json.dumps({"repository": "owner/repo", "revision": "0" * 40}), encoding="utf-8")
@@ -371,7 +371,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             lock = Path(temporary) / "odin-lint.lock.json"
             lock.write_text(json.dumps({"repository": "owner/repo", "revision": "main"}), encoding="utf-8")
-            result = subprocess.run([sys.executable, str(PROJECT / "scripts" / "run-odin-lint.py"), str(lock)],
+            result = subprocess.run([sys.executable, str(PROJECT / "tool" / "run-odin-lint.py"), str(lock)],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("full lowercase 40-character commit SHA", result.stderr)
@@ -381,7 +381,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             lock = Path(temporary) / "loop.json"
             lock.symlink_to(lock.name)
-            result = subprocess.run([sys.executable, str(PROJECT / "scripts/run-odin-lint.py"), str(lock)],
+            result = subprocess.run([sys.executable, str(PROJECT / "tool/run-odin-lint.py"), str(lock)],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, "")
@@ -393,7 +393,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
         with tempfile.TemporaryDirectory(dir=PACKAGE_WORK) as temporary:
             lock = Path(temporary) / "nested.json"
             lock.write_text("[" * 2000 + "0" + "]" * 2000, encoding="utf-8")
-            result = subprocess.run([sys.executable, str(PROJECT / "scripts/run-odin-lint.py"), str(lock)],
+            result = subprocess.run([sys.executable, str(PROJECT / "tool/run-odin-lint.py"), str(lock)],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, "")

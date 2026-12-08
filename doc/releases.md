@@ -1,5 +1,26 @@
 # Release notes
 
+## 0.8.0 — 2026-12-08
+
+Adopts `nix-deps` 0.2.0 and `odin-fuzz` 0.7.0. Shared publication and dependency
+checks replace copied maintenance implementations; the fuzzer package recipe is
+imported from its exact public source rather than copied into this project.
+
+Setup and maintenance paths move from `scripts/` to `tool/`; documentation and
+tests move to `doc/` and `test/`. Use `./tool/dev` and obtain the standalone runner
+from `tool/run-odin-lint.py` at the same full revision as its lock. The runner's
+CLI, compiler flags and cache identity remain compatible. Legacy installed
+runners continue working at their existing pins. The former `lib.dependencyCheck`
+interface and copied-checker APIs are retired in favor of shared commands.
+
+Publishes minimal portable project instructions in `AGENTS.md`, removes their
+private duplicate, and preserves personal planning only in the private companion.
+Git author/committer email is inherited from global configuration.
+
+Fixes Boolean-comparison transaction outcome tracking, literal-backslash POSIX
+path classification and standalone bootstrap Git-storage isolation, with
+compiler-backed regressions. All 27 rules and intended lint policy remain intact.
+
 ## 0.7.8 — 2026-11-29
 
 Consumes the exact published `nix-deps` 0.1.1 shared toolchain instead of keeping

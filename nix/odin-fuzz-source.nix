@@ -1,11 +1,11 @@
-# Canonical full-public source declaration for published odin-fuzz 0.6.0.
+# Canonical full-public source declaration for published odin-fuzz 0.7.0.
 { fetchFromGitHub }:
 let
   owner = "IgneousRed";
   repo = "odin-fuzz";
-  version = "0.6.0";
-  rev = "33fa44ac484609ca5ae831fbc05a74c5e99ead35";
-  hash = "sha256-yRPDca+KYpRKN1NpjQliBISXwwB/nyj/Q7Xr5F5LoLE=";
+  version = "0.7.0";
+  rev = "c76c31cda00c32c5bc3a5b39a79408be718c163f";
+  hash = "sha256-8f78ME9fy8gLd98Rym55Se1DjmYLMLdzHZyZo9ieXJI=";
 in
 {
   inherit

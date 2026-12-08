@@ -2,19 +2,19 @@
 
 ## Locked Nix integration
 
-Install Nix once and use the consuming project's `scripts/dev` entrypoint. Keep
+Install Nix once and use the consuming project's `tool/dev` entrypoint. Keep
 the project's existing compiler checks, entry points, collections, defines and
 targets. After those gates pass, invoke the packaged native command:
 
 ```sh
-./scripts/dev odin-lint --root . src
+./tool/dev odin-lint --root . src
 ```
 
 The canonical recipe is [nix/package.nix](../nix/package.nix). Copy it unchanged
 into the consuming project's Nix definitions as `odin-lint-package.nix`, then
 call it with an explicit locked payload and the shared compiler. The recipe may
 be newer than the payload: an older published source pin need not contain Nix
-files. For example, use this declaration for 0.7.8, replacing the revision and
+files. For example, use this declaration for 0.8.0, replacing the revision and
 hash placeholders with the full commit and source NAR hash from the verified
 published payload or release handoff:
 
@@ -24,7 +24,7 @@ published payload or release handoff:
 let
   owner = "IgneousRed";
   repo = "odin-lint";
-  version = "0.7.8";
+  version = "0.8.0";
   rev = "FULL_40_CHARACTER_COMMIT_SHA";
   hash = "sha256-BASE64_SOURCE_NAR_HASH";
 in {
@@ -65,10 +65,10 @@ For updates published on `main`, use `kind = "github-revision"`,
 `kind = "github-release"` when intentionally following release tags instead.
 Fixed release tags do not move with later `main` commits; neither check changes
 the installed exact pin automatically. Do not maintain a second version list.
-Run the read-only `scripts/check-deps` before
+Run the read-only `tool/check-deps` before
 every commit and report updates without changing locks automatically.
 
-Within odin-lint itself, `./scripts/dev make lint` builds and checks the working
+Within odin-lint itself, `./tool/dev make lint` builds and checks the working
 checkout. A released package is never substituted for self-lint.
 
 ## Standalone runner compatibility
@@ -110,13 +110,13 @@ if not re.fullmatch(r'[0-9a-f]{40}', revision):
     raise SystemExit('replace the revision with a full lowercase commit SHA')
 Path('.work/package').mkdir(parents=True, exist_ok=True)
 staging = Path(tempfile.mkdtemp(prefix='odin-lint-upgrade-', dir='.work/package'))
-for name in ('README.md', 'docs/integration.md', 'docs/rules.md', 'scripts/run-odin-lint.py'):
+for name in ('README.md', 'doc/integration.md', 'doc/rules.md', 'tool/run-odin-lint.py'):
     destination = staging / name
     destination.parent.mkdir(parents=True, exist_ok=True)
     url = f'https://raw.githubusercontent.com/{repository}/{revision}/{name}'
     with urlopen(url) as response:
         destination.write_bytes(response.read())
-runner = staging / 'scripts/run-odin-lint.py'
+runner = staging / 'tool/run-odin-lint.py'
 compile(runner.read_text(encoding='utf-8'), str(runner), 'exec')
 (staging / 'odin-lint.lock.json').write_text(
     json.dumps({'repository': repository, 'revision': revision}, indent=2) + '\n', encoding='utf-8')
@@ -136,7 +136,7 @@ from pathlib import Path
 import sys
 
 staging = Path(sys.argv[1])
-runner, lock = staging / 'scripts/run-odin-lint.py', staging / 'odin-lint.lock.json'
+runner, lock = staging / 'tool/run-odin-lint.py', staging / 'odin-lint.lock.json'
 compile(runner.read_text(encoding='utf-8'), str(runner), 'exec')
 lock.read_text(encoding='utf-8')  # Both staged files must exist before replacing either.
 Path('tools').mkdir(exist_ok=True)
@@ -268,7 +268,7 @@ does not alter a project's pinned behavior. Remove superseded project-local Odin
 linters and their exclusive support files during adoption; preserve independent
 OLS/editor support and unrelated compiler/runtime/schema/non-Odin checks.
 
-This repository develops the shared linter itself: `./scripts/dev make lint` checks the freshly
+This repository develops the shared linter itself: `./tool/dev make lint` checks the freshly
 built implementation after compiler checks. It does not install a GitHub copy of
 itself. The distribution runner is exercised independently by regression tests.
 

@@ -1,8 +1,8 @@
 # Fuzzing the CLI
 
-Run `./scripts/dev make precommit` before deciding to commit. It checks dependency
+Run `./tool/dev make precommit` before deciding to commit. It checks dependency
 updates, then runs `make verify` and the macOS fuzz gate (`make fuzz`). On other
-hosts, run `./scripts/dev make verify` locally and
+hosts, run `./tool/dev make verify` locally and
 obtain matching local macOS fuzz verification for the same sources. Verification
 runs locally. A missing toolchain, failed build/discovery or absent coverage
 feedback is incomplete verification.
@@ -17,17 +17,17 @@ the optional `fuzz` profile adds the pinned package when requested.
 Check the selected tools:
 
 ```sh
-./scripts/dev odin report
-./scripts/dev --profile fuzz odin-fuzz doctor
+./tool/dev odin report
+./tool/dev --profile fuzz odin-fuzz doctor
 ```
 
 No Python packages or sibling checkout are required.
 
 ```sh
-./scripts/dev make fuzz-prepare # Materialize and compiler-check seed projects
-./scripts/dev make fuzz         # 60-second exploration budget, split between launches
-./scripts/dev make fuzz FUZZ_BUDGET=300 FUZZ_SEED=2
-./scripts/dev --profile fuzz python3 scripts/fuzz.py --budget 60 # Direct driver
+./tool/dev make fuzz-prepare # Materialize and compiler-check seed projects
+./tool/dev make fuzz         # 60-second exploration budget, split between launches
+./tool/dev make fuzz FUZZ_BUDGET=300 FUZZ_SEED=2
+./tool/dev --profile fuzz python3 tool/fuzz.py --budget 60 # Direct driver
 ```
 
 `FUZZ_THREADS` selects the target compiler's positive thread count (default `2`).
@@ -37,7 +37,7 @@ Seed compiler checks retain their separate per-invocation `ODIN_FLAGS`. To run
 every compiler path with one thread, including the standalone distribution tests:
 
 ```sh
-NIX_CONFIG='cores = 1' ODIN_LINT_THREAD_COUNT=1 ./scripts/dev make precommit \
+NIX_CONFIG='cores = 1' ODIN_LINT_THREAD_COUNT=1 ./tool/dev make precommit \
   ODIN_FLAGS=-thread-count:1 FUZZ_THREADS=1
 ```
 
@@ -50,21 +50,21 @@ realize the fuzzer. `make fuzz-prepare` needs only the declared compiler and may
 run without the fuzzer installed. Linux retains compiler-only preparation and
 obtains its required fuzz evidence from macOS.
 
-Nix packages odin-fuzz 0.6.0 at full commit
-`33fa44ac484609ca5ae831fbc05a74c5e99ead35` from
+Nix packages odin-fuzz 0.7.0 at full commit
+`c76c31cda00c32c5bc3a5b39a79408be718c163f` from
 [IgneousRed/odin-fuzz](https://github.com/IgneousRed/odin-fuzz), using the fixed
-source hash in `nix/odin-fuzz-source.nix` and its canonical Nix recipe, without
+source hash in `nix/odin-fuzz-source.nix` and the canonical Nix recipe imported from that same source, without
 patches. It uses the same pinned `nix-deps` toolchain as this checkout.
 The canonical package owns the immutable scanner and tool paths;
-`scripts/fuzz.py` invokes the packaged CLI without cloning or managing a scanner
+`tool/fuzz.py` invokes the packaged CLI without cloning or managing a scanner
 cache. Upgrades are explicit changes to the Nix declarations. Each run copies the
 current `src`, `VERSION` and root `odin-fuzz.json` into `.work/fuzz/target`.
-`tests/fuzz/*.json` stores seed projects as path-to-source mappings, materialized
+`test/fuzz/*.json` stores seed projects as path-to-source mappings, materialized
 under that target's `inputs/`. Each seed package passes compiler checks before
 exploration. Fixture source remains data in the repository so ordinary self-lint
 does not analyze deliberate violations as part of its own saved project graph.
 
-Both Make targets and direct `scripts/fuzz.py` calls require a matching locked
+Both Make targets and direct `tool/fuzz.py` calls require a matching locked
 dependency setup before preparing inputs or invoking tools. The driver evaluates
 this checkout's declared Nix profile offline, without realizing packages,
 using system tools and the standard Nix bootstrap location rather than ambient
@@ -133,7 +133,7 @@ diagnostics. Rerun affected checks and the precommit gate after fixes. Timeouts
 and unconfirmed signals require triage; they are not confirmed bugs.
 
 Confirm the required Odin compiler commit (`9a6991685`/`9a69916`) with
-`./scripts/dev odin version` before verification. Compiler upgrades require an
+`./tool/dev odin version` before verification. Compiler upgrades require an
 explicit compatibility update to the shared toolchain. Keep reports and
 persistent corpus in the machine-local area.
 

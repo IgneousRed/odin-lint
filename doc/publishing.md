@@ -24,46 +24,29 @@ and a Marketplace action are outside the current distribution scope.
 
 ## Publishing
 
-Publish only the self-contained source, tests and project documentation. Exclude
-machine-specific paths, private consumer details and local tool-pool instructions.
-Audit complete outgoing ancestry, owned published refs and blob contents, not only the
-final tree or newly uploaded range. Run
-`./scripts/dev python3 scripts/publication-guard.py` before pushing; the tracked
-pre-push hook checks complete ancestry against the approved destination and path
-whitelist. Review content for consumer data manually as well: path and file-type
-checks cannot establish anonymity or detect every partial copy. Unknown paths
-require review before extending the whitelist. `.private/`, `.local/`, `.vendor/` and `.work/`
-never belong in public commits or source packages. Private uploads are limited
-to anonymized planning and experiment records; `.local/`, `.vendor/` and `.work/` never belong
-there either. Agent instructions are private working material: no root or nested
-`AGENTS.md` belongs in public history or source exports. Active instructions may
-remain ignored locally, with maintained copies in the private companion.
+Publish the maintained source, tests, portable public `AGENTS.md`, reviewed build
+recipes and documentation. Keep personal/internal planning in the independent
+private companion; machine state and recovery stay local. `.private/`, `.local/`
+and `.work/` are excluded from public source archives.
 
-When material is reclassified to lower visibility, first preserve required content
-at its approved destination, then purge it from the old more-visible repository
-history. Cover old rename paths, copied blobs, all affected owned branches/tags,
-and release/source archives; moving or deleting files only at HEAD is insufficient.
-Audit dirty work and the exact outgoing owned refs so old ancestry cannot simply
-return to a public push. The pre-push guard allows only public `main` and the
-reviewed release tags, or private `main`. Extend this explicit list only for an
-authorized publication. Never mirror-push or send `refs/t3/*`, backup/original
-refs or other machine-only recovery. Local T3 undo/checkpoint refs, app metadata
-and retained thread/worktree bindings are not public refs and remain untouched.
-No T3 maintenance or shutdown is a publication prerequisite.
-Identify pinned-consumer impact and coordinate authorized
-replacement SHAs, fixed hashes and matching runners before remote replacement.
-Reverify invalidated source/package/pin identities. Necessary history rewrites
-and force-updates of affected owned refs are authorized; otherwise preserve
-unaffected history and assets. The normal fixed-tag rule below does not require
-retaining reclassified content in old tags.
+Use the selected shared publication checker before committing and publishing:
 
-Owned-ref sanitation is not proof of host-wide erasure. Cached/unreachable objects,
-PR refs, forks and other clones can remain outside verified control. Report what
-was checked and any residual exposure. Prepare a support request if needed, but
-send none without user approval.
+```sh
+./tool/dev check-publication --staged
+./tool/dev check-publication --revision HEAD
+```
 
-Run `./scripts/dev make precommit` and review the publication diff. Before every
-commit, run the read-only `./scripts/check-deps` update report; `precommit` runs
+The staged check inspects indexed bytes, not unrelated ignored/untracked files.
+The revision check inspects that exact commit. Neither certifies the absence of
+all secrets or audits old ancestry: manually review the outgoing commits and
+content as well. The pre-push hook permits only explicitly approved main/release
+refs to the public destination; never mirror-push local recovery refs.
+When existing content is reclassified to lower visibility, identify affected
+owned history/tags, source archives and pinned consumers before coordinated
+sanitation. Do not claim erasure of host caches, forks or other clones.
+
+Run `./tool/dev make precommit` and review the publication diff. Before every
+commit, run the read-only `./tool/check-deps` update report; `precommit` runs
 this first. Report available updates without silently changing the locks. Network
 or unsupported-source errors leave that check incomplete. The full suite includes an
 independent consumer installation with a local Git transport fixture. It does
@@ -78,7 +61,7 @@ local; there is no GitHub Actions workflow or hosted-check release prerequisite.
 
 ### Vendored launcher maintenance
 
-`scripts/dev` and `scripts/environment-exec.py` are unmodified vendored files
+`tool/dev` and `tool/environment-exec.py` are unmodified vendored files
 from `nix-deps`, using the logical source name `nix-project-dev`.
 `nix-project-dev.lock.json` records their source version,
 exact commit and SHA-256 digests. Keep the lock in source exports alongside the
@@ -86,9 +69,9 @@ executables. Activation reads neither this lock nor the owner repository; each
 project still owns its Nix recipes, profiles and source allowlist.
 
 For an update, run the owner's common launcher suite, then use its
-`scripts/sync update` command with an exact revision and a new review worktree outside this
+`tool/sync update` command with an exact revision and a new review worktree outside this
 checkout. Review and integrate through the normal project checks. Never edit the
-vendored pair independently. `./scripts/dev python3 scripts/test-dev.py` checks
+vendored pair independently. `./tool/dev python3 test/test_dev.py` checks
 their bytes and executable modes against the tracked lock offline, without Git
 or the owner checkout. It also retains this project's capture-root contract and
 stronger private-input and declared-shell checks; generic launcher behavior is
@@ -97,11 +80,11 @@ covered by the pinned owner's common suite.
 ### Compiler and project checks
 
 Use the Odin dev-2026-11a compiler commit `9a6991685`/`9a69916` documented in
-README. Use the locked environment through `scripts/dev`, which supplies the
+README. Use the locked environment through `tool/dev`, which supplies the
 compiler from the pinned `nix-deps` input, with LLVM 23.1.6 on Apple Silicon
 macOS and the separate LLVM 22 recipe on Linux. Native Linux verification remains
-TODO. Confirm the selected compiler with `./scripts/dev odin version` and
-`./scripts/dev odin report`; see
+TODO. Confirm the selected compiler with `./tool/dev odin version` and
+`./tool/dev odin report`; see
 [fuzzing setup](fuzzing.md). Python tooling uses the standard library without an
 arbitrary minor-version support floor.
 
@@ -109,7 +92,7 @@ Update the compiler pin, compatibility docs and fixture checks together. The exa
 pin reflects parser and boundary-model compatibility. Validate a new host or
 compiler with its actual targets, collections and defines before claiming support.
 Compiler checks, freshly built self-lint, the Odin/CLI/distribution suite and
-macOS fuzzing remain local verification requirements through `./scripts/dev make precommit`.
+macOS fuzzing remain local verification requirements through `./tool/dev make precommit`.
 
 Each consuming project retains its own compiler entry points, collections,
 defines and targets, then calls its pinned native package or standalone runner.
@@ -125,7 +108,7 @@ findings; describe diagnostic changes in release notes. Leave updates to each
 consumer's explicit commit-pin change.
 
 For a release, update `VERSION`, document changes and the supported toolchain,
-run `./scripts/dev make precommit`, commit, and validate the public consumer bootstrap for that
+run `./tool/dev make precommit`, commit, and validate the public consumer bootstrap for that
 commit. Tag that locally verified commit as `vVERSION` and publish its notes.
 Keep public release tags fixed.
 Consumers resolve the release to a full SHA and record that immutable pin.
