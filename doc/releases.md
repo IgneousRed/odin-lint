@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.8.1 — 2026-12-08
+
+Updates the exact shared dependency pins to `nix-deps` 0.2.1 and the optional
+`odin-fuzz` 0.7.1. Launcher bytes, lint implementation, all 27 rules and CLI
+contracts are unchanged. This light rollout runs dependency availability and
+staged/revision publication checks only; full self-analysis, correctness,
+fuzzing and compiled bootstrap verification are intentionally omitted.
+
 ## 0.8.0 — 2026-12-08
 
 Adopts `nix-deps` 0.2.0 and `odin-fuzz` 0.7.0. Shared publication and dependency
