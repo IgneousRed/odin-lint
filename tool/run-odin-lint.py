@@ -72,6 +72,9 @@ def main():
                              "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
                              "GIT_SHALLOW_FILE", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_GRAFT_FILE"):
                 git_environment.pop(variable, None)
+            # The lock names a 40-digit SHA-1 object even when the consumer
+            # initializes its own repositories with SHA-256.
+            git_environment["GIT_DEFAULT_HASH"] = "sha1"
             subprocess.run(["git", "init", "--quiet", str(source)],
                            check=True, stdout=sys.stderr, env=git_environment)
             subprocess.run(["git", "-C", str(source), "fetch", "--quiet", "--depth=1", "--no-tags",

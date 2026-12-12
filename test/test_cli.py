@@ -10,6 +10,7 @@ import unittest
 
 
 PROJECT = Path(__file__).resolve().parents[1]
+ODIN_FLAGS = shlex.split(os.environ.get("ODIN_FLAGS", "-thread-count:2"))
 BINARY = PROJECT / ".work" / "build" / "odin-lint"
 
 
@@ -62,7 +63,7 @@ class CliTests(unittest.TestCase):
         # Fixture validity is checked separately; the linter assumes Odin passed.
         flags = ["-no-entry-point"] if library else []
         result = subprocess.run(
-            [os.environ.get("ODIN", "odin"), "check", str(package), *shlex.split(os.environ.get("ODIN_FLAGS", "-thread-count:2")),
+            [os.environ.get("ODIN", "odin"), "check", str(package), *ODIN_FLAGS,
              "-vet", "-strict-style", "-warnings-as-errors", *flags, *map(str, args)],
             capture_output=True, text=True, check=False,
         )
@@ -180,7 +181,7 @@ class CliTests(unittest.TestCase):
         source = self.write("src/functions/a.odin", "package src\nx :: proc( {")
         result = self.lint(source)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("cannot parse source", result.stderr)
+        self.assertEqual(result.stderr.count("cannot parse source"), 1, result.stderr)
         self.assertIn("policy analysis failed", result.stderr)
         self.assertNotIn("LINT001", result.stderr)
 

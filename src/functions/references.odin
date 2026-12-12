@@ -37,7 +37,7 @@ References :: struct {
 	type_scopes: map[^ast.Expr]int,
 	contexts: map[^ast.Expr]Literal_Context,
 	uses: [dynamic]Use,
-	edges: [dynamic]Call_Edge,
+	edges: [dynamic]Reference_Edge,
 	providers: [dynamic]Using_Provider,
 	scope, file, caller, default_scope, owner: int,
 	foreign_visibility: int,
@@ -56,7 +56,7 @@ References :: struct {
 }
 
 @(private)
-Call_Edge :: struct {caller, callee: int, pos: tokenizer.Pos}
+Reference_Edge :: struct {caller, target: int, pos: tokenizer.Pos}
 
 @(private)
 Literal_Context :: struct {
@@ -123,6 +123,56 @@ Resolution :: struct {targets: [dynamic]int, certain: bool}
 // -------------------------------- Procedures --------------------------------
 
 // ---------------- Package ----------------
+
+// An edge belongs to a cycle exactly when its endpoints share a strongly
+// connected component. Both walks are iterative so deep chains need no recursion.
+@(private)
+strong_components :: proc(count: int, edges: []Reference_Edge) -> []int {
+	Vertex :: struct {outgoing, incoming: [dynamic]int, next: int, seen: bool}
+	vertices := make([]Vertex, count)
+	for edge in edges {
+		append(&vertices[edge.caller].outgoing, edge.target)
+		append(&vertices[edge.target].incoming, edge.caller)
+	}
+	// Finish each vertex after all of its descendants.
+	stack := make([dynamic]int, 0, count)
+	order := make([dynamic]int, 0, count)
+	for &vertex, root in vertices {
+		if vertex.seen {continue}
+		vertex.seen = true
+		append(&stack, root)
+		for len(stack) > 0 {
+			current := &vertices[stack[len(stack)-1]]
+			if current.next == len(current.outgoing) {
+				append(&order, pop(&stack))
+				continue
+			}
+			target := current.outgoing[current.next]
+			current.next += 1
+			if vertices[target].seen {continue}
+			vertices[target].seen = true
+			append(&stack, target)
+		}
+	}
+	// In reverse finish order the transpose reaches one unassigned group.
+	group := make([]int, count)
+	for len(order) > 0 {
+		root := pop(&order)
+		if !vertices[root].seen {continue}
+		vertices[root].seen = false
+		append(&stack, root)
+		for len(stack) > 0 {
+			id := pop(&stack)
+			group[id] = root
+			for caller in vertices[id].incoming {
+				if !vertices[caller].seen {continue}
+				vertices[caller].seen = false
+				append(&stack, caller)
+			}
+		}
+	}
+	return group
+}
 
 @(private)
 visit_references :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
@@ -217,7 +267,7 @@ visit_references :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor
 		id := len(r.procedures)
 		r.by_literal[n] = id
 		append(&r.procedures, Procedure{file = r.file, literal = n})
-		if r.caller >= 0 {append(&r.edges, Call_Edge{r.caller, id, n.pos})}
+		if r.caller >= 0 {append(&r.edges, Reference_Edge{r.caller, id, n.pos})}
 		r.caller, r.top_level = id, false
 		r.scope = new_scope(r, r.scope, r.file)
 		for fields in ([2]^ast.Field_List{n.type.params, n.type.results}) {

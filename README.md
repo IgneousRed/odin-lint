@@ -57,9 +57,9 @@ or language server is needed by the native executable.
 `tool/dev` works from a checkout or exported source archive. It stages only
 the tracked setup inputs listed in `nix/source-files` and the Nix definitions,
 runs in the original project directory, and holds the selected environment while
-the command runs. `.work/nix/environment` retains the most recently selected
-environment. Generated outputs, old results and caches are excluded from Nix
-source snapshots and are left in place.
+the command runs. `.local/nix/environment` retains the most recently selected
+development environment across scratch cleanup. Generated outputs, old results
+and caches are excluded from Nix source snapshots and are left in place.
 
 For evaluation without realizing tools, use the same declared-input stage:
 

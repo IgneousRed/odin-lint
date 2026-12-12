@@ -1,12 +1,12 @@
 """Compiler-backed store and counter-reset summaries across compile-time exits."""
 
 import os
-import shlex
 import re
 import subprocess
 import unittest
 
 import test_ownership_052_cli as fixture
+from test_cli import ODIN_FLAGS
 
 
 class ConditionalStoreTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class ConditionalStoreTests(unittest.TestCase):
     def run_checked(self, main, flag, expected_output=""):
         odin = os.environ.get("ODIN", "odin")
         packages = "main,application,engine,functions,procedures"
-        flags = [*shlex.split(os.environ.get("ODIN_FLAGS", "-thread-count:2")), "-vet", "-vet-tabs", "-vet-using-param",
+        flags = [*ODIN_FLAGS, "-vet", "-vet-tabs", "-vet-using-param",
                  "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access",
                  "-strict-style", "-warnings-as-errors", "-vet-packages:" + packages,
                  "-strict-style-packages:" + packages, "-define:FLAG=" + str(flag).lower()]

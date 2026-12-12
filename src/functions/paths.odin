@@ -38,19 +38,24 @@ ROLE_DEPENDENCIES :: [Role]bit_set[Role]{
 
 // ---------------- Package ----------------
 
-source_role :: proc(path, source_root: string) -> (Role, bool) {
+source_role :: proc(path, source_root: string) -> (Role, bool, string) {
 	rel, err := filepath.rel(source_root, path)
 	if err != .None {
-		return {}, false
+		return {}, false, ""
 	}
-	parts := strings.split_n(rel, filepath.SEPARATOR_STRING, 2)
+	// Worker and import boundaries use the same components as role lookup.
+	// A backslash is a valid filename character on POSIX.
+	when filepath.SEPARATOR_STRING != "/" {
+		rel, _ = strings.replace_all(rel, filepath.SEPARATOR_STRING, "/")
+	}
+	parts := strings.split_n(rel, "/", 2)
 	role_names := ROLE_NAMES
 	for name, role in role_names {
 		if parts[0] == name {
-			return role, true
+			return role, true, rel
 		}
 	}
-	return {}, false
+	return {}, false, rel
 }
 
 parse_error :: proc(pos: tokenizer.Pos, message: string, args: ..any) {

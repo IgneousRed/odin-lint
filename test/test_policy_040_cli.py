@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_cli import PROJECT, section
+from test_cli import ODIN_FLAGS, PROJECT, section
 import test_policies_cli as policy_cases
 
 
@@ -27,7 +27,7 @@ class Policy040Tests(unittest.TestCase):
     def compile(self, directory, *extra, mode='check'):
         packages = {line.split()[1] for path in self.root.rglob('*.odin')
                     for line in path.read_text().splitlines() if line.startswith('package ')}
-        flags = ['-thread-count:2', '-vet', '-vet-tabs', '-vet-using-param', '-vet-nil-deref',
+        flags = [*ODIN_FLAGS, '-vet', '-vet-tabs', '-vet-using-param', '-vet-nil-deref',
                  '-vet-uninitialized', '-vet-atomic-access', '-strict-style', '-warnings-as-errors',
                  '-vet-packages:' + ','.join(sorted(packages)),
                  '-strict-style-packages:' + ','.join(sorted(packages))]
@@ -96,7 +96,7 @@ class Policy040Tests(unittest.TestCase):
         try:
             source.write_text(original.replace('package graphics_adapter', 'package raylib'))
             rejected = subprocess.run([os.environ.get('ODIN', 'odin'), 'check', str(source.parent),
-                                       '-no-entry-point', '-thread-count:2'], capture_output=True, text=True)
+                                       '-no-entry-point', *ODIN_FLAGS], capture_output=True, text=True)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn('A package name must be unique', rejected.stderr)
         finally:

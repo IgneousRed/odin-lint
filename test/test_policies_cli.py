@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_cli import BINARY, PROJECT, section
+from test_cli import ODIN_FLAGS, BINARY, PROJECT, section
 from consumer_fixture import borrowed_consumer
 
 
@@ -25,7 +25,7 @@ class ProjectPolicyTests(unittest.TestCase):
     def check(self, directory):
         result = subprocess.run(
             [os.environ.get("ODIN", "odin"), "check", str(directory), "-no-entry-point",
-             "-thread-count:2", "-vet", "-strict-style", "-warnings-as-errors"],
+             *ODIN_FLAGS, "-vet", "-strict-style", "-warnings-as-errors"],
             capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -205,7 +205,7 @@ class ProjectPolicyTests(unittest.TestCase):
         self.write("tools/tools.odin", "not an Odin file")
         result = subprocess.run([str(BINARY), "--root", str(self.root), str(api)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("cannot parse source", result.stderr)
+        self.assertEqual(result.stderr.count("cannot parse source"), 1, result.stderr)
         self.assertNotIn("VIS002", result.stderr)
 
     def test_ownership_branch_merges_preserve_binding_metadata(self):
@@ -232,7 +232,7 @@ class ProjectPolicyTests(unittest.TestCase):
         consumer = self.write("tools/tools.odin", 'package tools\nimport "app:api"\n'
                               'use :: proc() -> int {return api.value()}\n')
         result = subprocess.run([os.environ.get("ODIN", "odin"), "check", str(consumer.parent),
-                                 "-no-entry-point", "-thread-count:2", "-vet", "-strict-style", "-warnings-as-errors",
+                                 "-no-entry-point", *ODIN_FLAGS, "-vet", "-strict-style", "-warnings-as-errors",
                                  f"-collection:app={self.root / 'src'}"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         result = subprocess.run([str(BINARY), "--root", str(self.root), str(api)], capture_output=True, text=True)
@@ -255,6 +255,22 @@ class ProjectPolicyTests(unittest.TestCase):
                             + "A, B :: proc() {}, proc() {Y()}\nY :: proc() {B()}\n")
         self.check(source.parent)
         self.assertNotIn("FLOW001", self.lint(source))
+
+    def test_cycle_exemption_stops_at_the_component_boundary(self):
+        source = self.write("src/api/api.odin", "#+private file\npackage api\n"
+                            + section("Procedures", "File")
+                            + "leaf :: proc() {}\n"
+                            + "left :: proc() {right(); leaf()}\n"
+                            + "right :: proc() {left()}\n"
+                            + "outer :: proc() {right(); right()}\n"
+                            + "self_call :: proc() {self_call()}\n")
+        self.check(source.parent)
+        findings = self.lint(source)
+        self.assertEqual(findings.count("FLOW001:"), 2, findings)
+        self.assertIn("place declaration left before dependency leaf", findings)
+        self.assertIn("place declaration outer before dependency right", findings)
+        self.assertEqual(findings.count("SIMPLIFY001:"), 1, findings)
+        self.assertIn("inline leaf:", findings)
 
     def test_multi_name_alias_sections_use_visibility_consensus(self):
         source = self.write("src/api/api.odin", "package api\n" + section("Procedures", "Package")

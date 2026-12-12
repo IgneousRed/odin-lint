@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from consumer_fixture import borrowed_consumer
-from test_cli import BINARY, PROJECT, section
+from test_cli import ODIN_FLAGS, BINARY, PROJECT, section
 
 
 class LibraryModelTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class LibraryModelTests(unittest.TestCase):
 
     def check(self, directory, *options):
         command = [os.environ.get('ODIN', 'odin'), 'check', str(directory), '-no-entry-point',
-                   '-thread-count:2', '-vet', '-vet-tabs', '-vet-using-param', '-vet-nil-deref',
+                   *ODIN_FLAGS, '-vet', '-vet-tabs', '-vet-using-param', '-vet-nil-deref',
                    '-vet-uninitialized', '-vet-atomic-access', '-strict-style', '-warnings-as-errors',
                    '-vet-packages:functions,state,util,support',
                    '-strict-style-packages:functions,state,util,support', *options]
@@ -297,7 +297,7 @@ class LibraryModelTests(unittest.TestCase):
         self.check(source.parent)
         mapping = 'custom=' + str(self.root / 'missing')
         compiler = subprocess.run([os.environ.get('ODIN', 'odin'), 'check', str(source.parent),
-                                   '-no-entry-point', '-collection:' + mapping],
+                                   '-no-entry-point', *ODIN_FLAGS, '-collection:' + mapping],
                                   capture_output=True, text=True)
         self.assertNotEqual(compiler.returncode, 0)
         self.assertIn('must be a directory', compiler.stderr)

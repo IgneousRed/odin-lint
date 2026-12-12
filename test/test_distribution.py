@@ -2,7 +2,6 @@
 
 import json
 import os
-import shlex
 from pathlib import Path
 import runpy
 import shutil
@@ -12,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from test_cli import BINARY, PROJECT, section
+from test_cli import ODIN_FLAGS, BINARY, PROJECT, section
 
 
 PACKAGE_WORK = PROJECT / ".work" / "package"
@@ -21,7 +20,7 @@ PACKAGE_WORK = PROJECT / ".work" / "package"
 class DistributionTests(unittest.TestCase):
     def setUp(self):
         PACKAGE_WORK.mkdir(parents=True, exist_ok=True)
-        environment = mock.patch.dict(os.environ, {"ODIN_LINT_CACHE": ""})
+        environment = mock.patch.dict(os.environ, {"ODIN_LINT_CACHE": "", "GIT_DEFAULT_HASH": "sha1"})
         environment.start()
         self.addCleanup(environment.stop)
 
@@ -69,7 +68,7 @@ class DistributionTests(unittest.TestCase):
             shutil.rmtree(source)
             consumer = root / "independent project"
             (consumer / "src").mkdir(parents=True)
-            runner = consumer / "tools" / "run-odin-lint.py"
+            runner = consumer / "tool" / "run-odin-lint.py"
             runner.parent.mkdir()
             shutil.copyfile(PROJECT / "tool" / "run-odin-lint.py", runner)
             lock = consumer / "odin-lint.lock.json"
@@ -105,7 +104,7 @@ class DistributionTests(unittest.TestCase):
             self.assertNotIn("Building odin-lint", reused.stderr)
             self.assertFalse((second / ".work").exists())
             self.assertEqual((binaries[0].read_bytes(), binaries[0].stat().st_mtime_ns), original)
-            subprocess.run([os.environ.get("ODIN", "odin"), "check", "src", *shlex.split(os.environ.get("ODIN_FLAGS", "-thread-count:2")),
+            subprocess.run([os.environ.get("ODIN", "odin"), "check", "src", *ODIN_FLAGS,
                             "-vet", "-vet-tabs", "-vet-using-param", "-vet-nil-deref",
                             "-vet-uninitialized", "-vet-atomic-access", "-strict-style",
                             "-warnings-as-errors", "-vet-unused-procedures", "-vet-packages:src"],
@@ -163,13 +162,14 @@ else:
 
             index_consumer = root / "consumer-index"
             shutil.copytree(consumer, index_consumer)
-            for consumer, overrides in (
+            for case, (consumer, overrides) in enumerate((
                     (consumer, {"GIT_DIR": str(consumer / ".git"), "GIT_WORK_TREE": str(consumer)}),
                     (index_consumer, {"GIT_INDEX_FILE": str(index_consumer / ".git/index")}),
-            ):
+                    (index_consumer, {"GIT_DEFAULT_HASH": "sha256"}),
+            )):
                 with self.subTest(overrides=tuple(overrides)):
                     original = consumer_files()
-                    cache = root / (consumer.name + "-cache")
+                    cache = root / f"cache-{case}"
                     environment = {**os.environ, "ODIN": str(compiler), "ODIN_LINT_CACHE": str(cache),
                                    "ODIN_LINT_THREAD_COUNT": "1", "GIT_CONFIG_COUNT": "1",
                                    "GIT_CONFIG_KEY_0": f"url.{source.as_uri()}.insteadOf",

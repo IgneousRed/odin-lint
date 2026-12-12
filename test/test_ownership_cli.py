@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_cli import BINARY, PROJECT, section
+from test_cli import ODIN_FLAGS, BINARY, PROJECT, section
 from consumer_fixture import borrowed_consumer
 
 
@@ -30,7 +30,7 @@ class OwnershipTests(unittest.TestCase):
     def findings(self, source):
         checked = subprocess.run(
             [os.environ.get("ODIN", "odin"), "check", str(source.parent),
-             "-no-entry-point", "-thread-count:2", "-vet", "-strict-style",
+             "-no-entry-point", *ODIN_FLAGS, "-vet", "-strict-style",
              "-warnings-as-errors"], capture_output=True, text=True,
         )
         self.assertEqual(checked.returncode, 0, checked.stderr)
@@ -40,7 +40,7 @@ class OwnershipTests(unittest.TestCase):
             # Keep the borrowed negative concrete; a formal is only a requirement.
             consumer = borrowed_consumer(self.root, source, "; target.".join(name + "(&live)" for name in names))
             checked = subprocess.run([os.environ.get("ODIN", "odin"), "check", str(consumer.parent),
-                                      "-no-entry-point", "-thread-count:2", "-vet", "-strict-style", "-warnings-as-errors"],
+                                      "-no-entry-point", *ODIN_FLAGS, "-vet", "-strict-style", "-warnings-as-errors"],
                                      capture_output=True, text=True)
             self.assertEqual(checked.returncode, 0, checked.stderr)
             paths.append(consumer)

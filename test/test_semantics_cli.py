@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_cli import BINARY, PROJECT
+from test_cli import ODIN_FLAGS, BINARY, PROJECT
 from consumer_fixture import borrowed_consumer
 
 
@@ -29,7 +29,7 @@ class SemanticTests(unittest.TestCase):
 
     def inspect(self, source, *also_selected):
         checked = subprocess.run([os.environ.get("ODIN", "odin"), "check", str(source.parent),
-                                  "-no-entry-point", "-thread-count:2", "-vet", "-strict-style",
+                                  "-no-entry-point", *ODIN_FLAGS, "-vet", "-strict-style",
                                   "-warnings-as-errors"], capture_output=True, text=True)
         self.assertEqual(checked.returncode, 0, checked.stderr)
         result = subprocess.run([str(BINARY), "--root", str(self.root), str(source), *map(str, also_selected)],

@@ -9,7 +9,6 @@ import "core:fmt"
 import "core:mem"
 import "core:odin/ast"
 import "core:odin/parser"
-import "core:odin/tokenizer"
 import "core:path/filepath"
 import "core:slice"
 import "core:strconv"
@@ -102,9 +101,7 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 		parsed := &files[parsed_count]
 		parsed_count += 1
 		parsed^ = value
-		parsed.role, parsed.has_role = source_role(source.path, source_root)
-		parsed.role_path, _ = filepath.rel(source_root, source.path)
-		parsed.role_path, _ = strings.replace_all(parsed.role_path, "\\", "/")
+		parsed.role, parsed.has_role, parsed.role_path = source_role(source.path, source_root)
 	}
 	files = files[:parsed_count]
 	r := References{ index_paths = make(map[State_Location]bool), location_types = make(map[^ast.Expr]struct {source: ^ast.Expr, scope: int, is_type: bool}), field_paths = make(map[Field_Path_Key]string), path_allocator = context.allocator, files = files, collections = collections, import_aliases = import_aliases, packages = make(map[string]int), node_scopes = make(map[^ast.Node]int), declaration_symbols = make(map[^ast.Value_Decl][dynamic]int), groups = make(map[^ast.Value_Decl]string), owner = -1, foreign_visibility = -1, by_literal = make(map[^ast.Proc_Lit]int), type_scopes = make(map[^ast.Expr]int), contexts = make(map[^ast.Expr]Literal_Context), file_scopes = make([]int, len(files)), caller = -1, default_scope = -1}
@@ -394,11 +391,9 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 				}
 			}
 			_, target, _ := import_scope(&r, file_index, import_path)
-			to, target_has_role := source_role(target, source_root)
+			to, target_has_role, rel := source_role(target, source_root)
 			if !target_has_role {
-				rel, err := filepath.rel(source_root, target)
-				rel, _ = strings.replace_all(rel, "\\", "/")
-				if err == .None && rel != ".." && !strings.has_prefix(rel, "../") {
+				if rel != "" && rel != ".." && !strings.has_prefix(rel, "../") {
 					append(&diagnostics, state.Diagnostic{
 						decl.relpath.pos, "ARCH001",
 						fmt.aprintf("%s must not depend on unassigned source path %s", role_names[from], rel),
@@ -447,26 +442,18 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 			// inlining criterion still requires one concrete target at this use.
 			if use.kind == .Call && resolved.certain && len(resolved.targets) == 1 {
 				r.procedures[target].calls += 1
-				append(&r.edges, Call_Edge{use.caller, target, use.pos})
+				// Initializer calls count as uses but have no calling procedure.
+				if use.caller >= 0 {append(&r.edges, Reference_Edge{use.caller, target, use.pos})}
 			} else {
 				r.procedures[target].escaped = true
 			}
 		}
 	}
-	for &procedure, i in r.procedures {
-		pending := make([dynamic]int)
-		seen := make(map[int]bool)
-		append(&pending, i)
-		for len(pending) > 0 && !procedure.cyclic {
-			caller := pop(&pending)
-			if seen[caller] {continue}
-			seen[caller] = true
-			for edge in r.edges {
-				if edge.caller != caller {continue}
-				if edge.callee == i {procedure.cyclic = true; break}
-				append(&pending, edge.callee)
-			}
-		}
+	call_groups := strong_components(len(r.procedures), r.edges[:])
+	for edge in r.edges {
+		if call_groups[edge.caller] == call_groups[edge.target] {r.procedures[edge.caller].cyclic = true}
+	}
+	for procedure in r.procedures {
 		if procedure.candidate && files[procedure.file].selected && procedure.calls == 1 && !procedure.escaped && !procedure.cyclic {
 			append(&diagnostics, state.Diagnostic{procedure.decl.pos, "SIMPLIFY001", fmt.aprintf("inline %s: one call within the package", procedure.name)})
 		}
@@ -479,7 +466,7 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 		used := make([]bool, len(r.symbols))
 		uncertain := make([]bool, len(r.symbols))
 		for &visibility in required {visibility = 2}
-		edges: [dynamic]struct {caller, target: int, pos: tokenizer.Pos}
+		edges: [dynamic]Reference_Edge
 		potential_edges: [dynamic][2]int
 		for use in r.uses {
 			unknown_key := false
@@ -524,6 +511,7 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 				append(&diagnostics, state.Diagnostic{symbol.pos, "VIS002", fmt.aprintf("narrow %s to %s visibility: all project references permit it", symbol.name, visibility_names[required[id]])})
 			}
 		}
+		groups := strong_components(len(r.symbols), edges[:])
 		ordered := make(map[[2]int]bool)
 		for edge in edges {
 			key := [2]int{edge.caller, edge.target}
@@ -533,21 +521,8 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 			if caller.decl == nil || target.decl == nil || caller.file != target.file || !r.files[caller.file].selected ||
 			   target.pos.offset >= caller.pos.offset || r.groups[caller.decl] != r.groups[target.decl] {continue}
 			// Cycles have no topological reading order. Suppress only their own edges.
-			pending := make([dynamic]int)
-			append(&pending, edge.target)
-			seen := make(map[int]bool)
-			cyclic := false
-			for len(pending) > 0 && !cyclic {
-				id := pop(&pending)
-				if seen[id] {continue}
-				seen[id] = true
-				for next in edges {
-					if next.caller != id {continue}
-					if next.target == edge.caller {cyclic = true; break}
-					append(&pending, next.target)
-				}
-			}
-			if !cyclic {append(&diagnostics, state.Diagnostic{edge.pos, "FLOW001", fmt.aprintf("place declaration %s before dependency %s within its section", caller.name, target.name)})}
+			if groups[edge.caller] == groups[edge.target] {continue}
+			append(&diagnostics, state.Diagnostic{edge.pos, "FLOW001", fmt.aprintf("place declaration %s before dependency %s within its section", caller.name, target.name)})
 		}
 		anchored := make(map[int]bool)
 		for symbol, id in r.symbols {

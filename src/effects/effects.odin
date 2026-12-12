@@ -121,19 +121,31 @@ run :: proc(args: []string) -> int {
 	if !complete {return 2}
 	// Referenced packages are analysis evidence, including explicitly mapped
 	// collection packages under vendor. Diagnostic selection stays unchanged.
+	sources := make([dynamic]state.Source, 0, len(analysis_files))
 	{
 		pending: [dynamic]string
 		for path in analysis_files {append(&pending, path)}
 		slice.sort(pending[:])
-		queued := make(map[string]bool)
-		for path in pending {queued[path] = true}
-		import_packages := make(map[string]bool)
+		// Keep one snapshot for both import discovery and policy analysis.
+		// Only the current file's temporary import AST needs to stay live.
+		discovery: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&discovery, block_allocator = metadata.block_allocator, array_allocator = metadata.block_allocator)
+		defer mem.dynamic_arena_destroy(&discovery)
+		invalid_source := false
 		for cursor := 0; cursor < len(pending); cursor += 1 {
 			path := pending[cursor]
 			data, read_error := os.read_entire_file(path, context.allocator)
-			if read_error != nil {fmt.eprintf("%s: %v\n", path, read_error); analysis_error = true; continue}
-			imports, failure := functions.source_imports(string(data), path)
-			if failure != "" {fmt.eprintln(failure); analysis_error = true; continue}
+			if read_error != nil {fmt.eprintf("%s: %v\n", path, read_error); invalid_source = true; continue}
+			_, selected := files[path]
+			append(&sources, state.Source{path = path, text = string(data), selected = selected})
+			mem.dynamic_arena_free_all(&discovery)
+			imports: []string
+			{
+				context.allocator = mem.dynamic_arena_allocator(&discovery)
+				failure: string
+				imports, failure = functions.source_imports(string(data), path)
+				if failure != "" {fmt.eprintln(failure); invalid_source = true; continue}
+			}
 			for imported in imports {
 				parts := strings.split_n(imported, ":", 2)
 				target := ""
@@ -151,26 +163,16 @@ run :: proc(args: []string) -> int {
 				canonical, resolve_error := filepath.abs(target)
 				if resolve_error != nil {fmt.eprintf("%s: %v\n", target, resolve_error); analysis_error = true; continue}
 				if canonical != target {import_aliases[target] = canonical}
-				if import_packages[canonical] {continue}
-				import_packages[canonical] = true
-				analysis_error = collect_files(canonical, &analysis_files, .Package, &import_aliases) || analysis_error
-				added: [dynamic]string
-				for source in analysis_files {if !queued[source] {queued[source] = true; append(&added, source)}}
-				slice.sort(added[:])
-				append(&pending, ..added[:])
+				if packages[canonical] {continue}
+				packages[canonical] = true
+				first := len(pending)
+				analysis_error = collect_files(canonical, &analysis_files, .Package, &import_aliases, &pending) || analysis_error
+				slice.sort(pending[first:])
 			}
 		}
+		if invalid_source {return 2}
 	}
-	file_paths: [dynamic]string
-	for path in analysis_files {append(&file_paths, path)}
-	slice.sort(file_paths[:])
-	sources: [dynamic]state.Source
-	for path in file_paths {
-		data, err := os.read_entire_file(path, context.allocator)
-		if err != nil {fmt.eprintf("%s: %v\n", path, err); return 2}
-		_, selected := files[path]
-		append(&sources, state.Source{path = path, text = string(data), selected = selected})
-	}
+	slice.sort_by(sources[:], proc(a, b: state.Source) -> bool {return a.path < b.path})
 	diagnostics, failure := functions.check_package(sources[:], canonical_root, collections, source_root, !analysis_error, import_aliases)
 	if failure != "" {fmt.eprintln(failure); analysis_error = true}
 	for diagnostic in diagnostics {

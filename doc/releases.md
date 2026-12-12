@@ -1,5 +1,21 @@
 # Release notes
 
+## 0.8.2 — 2026-12-12
+
+Fixes false `ARCH008` findings for POSIX directory names containing a literal
+backslash. Import discovery and policy analysis now share one saved snapshot of
+each file. A malformed source produces a single parse error and still exits
+with status 2.
+
+The linter computes strongly connected components once for each of the call
+and declaration graphs. The cycle exemptions for `SIMPLIFY001` and `FLOW001`
+and all 27 rule policies are unchanged.
+
+The standalone runner can fetch its pinned commit when Git defaults to SHA-256
+repositories. The shared launcher now keeps active and retained environment
+roots under `.local/nix` across scratch cleanup. The maintenance commands use
+`nix-deps` 0.2.3. Odin dev-2026-11a and the native package recipe are unchanged.
+
 ## 0.8.1 — 2026-12-08
 
 Updates the exact shared dependency pins to `nix-deps` 0.2.1 and the optional
