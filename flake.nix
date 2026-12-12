@@ -2,7 +2,7 @@
   description = "Locked local tools and source-independent odin-lint package";
 
   inputs = {
-    nix-deps.url = "github:IgneousRed/nix-deps/0d2b4c7d450a71fed63451317389c0278f60bd01";
+    nix-deps.url = "github:IgneousRed/nix-deps/008499df770f25474e93888ac34eb1ce02e77929";
     nixpkgs.follows = "nix-deps/nixpkgs";
   };
 

@@ -6,6 +6,7 @@ import subprocess
 import unittest
 
 import test_ownership_052_cli as fixture
+from test_cli import ODIN_FLAGS
 
 
 class EvaluationCaptureTests(unittest.TestCase):
@@ -31,7 +32,7 @@ class EvaluationCaptureTests(unittest.TestCase):
         (main / "main.odin").write_text('package main\nimport "../src/functions"\n'
                                        'main :: proc() {\n' + ''.join(
                                            (f'\tif false {{functions.case_{i}()}}\n' if i in nonreturn else f'\tfunctions.case_{i}()\n') for i in range(len(cases))) + '}\n')
-        flags = ["-thread-count:2", "-vet", "-vet-tabs", "-vet-using-param",
+        flags = [*ODIN_FLAGS, "-vet", "-vet-tabs", "-vet-using-param",
                  "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access",
                  "-strict-style", "-warnings-as-errors", "-vet-unused-procedures",
                  "-vet-packages:main,functions", "-strict-style-packages:main,functions"]

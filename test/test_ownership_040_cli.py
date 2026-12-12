@@ -4,7 +4,7 @@ import os
 import subprocess
 import unittest
 
-from test_cli import BINARY
+from test_cli import ODIN_FLAGS, BINARY
 import test_semantics_cli as semantic
 
 
@@ -14,7 +14,7 @@ class Ownership040Tests(unittest.TestCase):
 
     def inspect(self, source, *selected):
         checked = subprocess.run([os.environ.get('ODIN', 'odin'), 'check', str(source.parent),
-                                  '-no-entry-point', '-thread-count:2', '-vet', '-vet-tabs',
+                                  '-no-entry-point', *ODIN_FLAGS, '-vet', '-vet-tabs',
                                   '-vet-using-param', '-vet-nil-deref', '-vet-uninitialized',
                                   '-vet-atomic-access', '-strict-style', '-warnings-as-errors',
                                   '-vet-packages:state,engine,procedures,functions,effects,ui,catalog'],

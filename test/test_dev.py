@@ -104,6 +104,7 @@ ln -s "$5" "$2"
 ''')
         store.chmod(0o755)
         self.exported = os.environ | {
+            'HOME': str(self.directory),
             'PATH': str(self.tools), 'PROJECT_NIX_ENVIRONMENT': str(self.environment),
             'TEST_NIX_ARGUMENTS': str(self.nix_arguments),
             'TEST_NIX_STORE_ARGUMENTS': str(self.store_arguments),
@@ -123,7 +124,9 @@ ln -s "$5" "$2"
                             cwd=self.directory, env=self.exported, text=True, capture_output=True, timeout=10)
                         self.assertEqual(result.returncode, 2, result.stderr)
                         self.assertFalse(self.nix_arguments.exists())
-                        self.assertEqual(list((self.project / '.work/nix').glob('stage.*')), [])
+                        roots = self.project / '.local/nix'
+                        self.assertTrue(roots.is_dir())
+                        self.assertEqual(list(roots.glob('stage.*')), [])
                 if path.is_dir():
                     shutil.rmtree(path)
                 else:

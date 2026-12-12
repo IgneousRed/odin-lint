@@ -57,7 +57,7 @@ absolute_path :: proc(path, cwd: string) -> string {
 
 // Do not follow symlinks: this avoids cycles and scanning outside the requested
 // tree. Explicit non-Odin files and symlinks are errors rather than silent skips.
-collect_files :: proc(path: string, files: ^map[string]string, scope: Scan_Scope, aliases: ^map[string]string) -> (failed: bool) {
+collect_files :: proc(path: string, files: ^map[string]string, scope: Scan_Scope, aliases: ^map[string]string, discovered: ^[dynamic]string = nil) -> (failed: bool) {
 	info, err := os.lstat(path, context.allocator)
 	if err != nil {
 		fmt.eprintf("%s: %v\n", path, err)
@@ -81,7 +81,7 @@ collect_files :: proc(path: string, files: ^map[string]string, scope: Scan_Scope
 			}
 			child, _ := filepath.join({path, entry.name})
 			child_scope := .Tree if scope == .Explicit else scope
-			failed = collect_files(child, files, child_scope, aliases) || failed
+			failed = collect_files(child, files, child_scope, aliases, discovered) || failed
 		}
 	} else if info.type == .Regular && strings.has_suffix(path, ".odin") {
 		canonical, resolve_err := filepath.abs(path)
@@ -90,6 +90,7 @@ collect_files :: proc(path: string, files: ^map[string]string, scope: Scan_Scope
 			return true
 		}
 		previous, seen := files^[canonical]
+		if !seen && discovered != nil {append(discovered, canonical)}
 		if !seen || path < previous {
 			files^[canonical] = path
 		}

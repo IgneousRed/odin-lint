@@ -125,6 +125,8 @@ PY
 ```
 
 Read the staged README, integration guide and rules before adopting or upgrading.
+These examples install into `tool/`. Existing integrations can use their current
+runner path throughout the installation and invocation steps.
 The printed staging directory remains under ignored `.work/`; downloads do not
 change the installed runner or lock. After reviewing, substitute that directory
 below and install the staged pair:
@@ -139,8 +141,8 @@ staging = Path(sys.argv[1])
 runner, lock = staging / 'tool/run-odin-lint.py', staging / 'odin-lint.lock.json'
 compile(runner.read_text(encoding='utf-8'), str(runner), 'exec')
 lock.read_text(encoding='utf-8')  # Both staged files must exist before replacing either.
-Path('tools').mkdir(exist_ok=True)
-os.replace(runner, 'tools/run-odin-lint.py')
+Path('tool').mkdir(exist_ok=True)
+os.replace(runner, 'tool/run-odin-lint.py')
 os.replace(lock, 'odin-lint.lock.json')
 PY
 ```
@@ -149,7 +151,7 @@ A failed download leaves the installed pair intact. Do not run lint between the
 two replacements; review and commit the pair together. The staged documentation
 remains available after installation.
 
-Review and commit `tools/run-odin-lint.py` and `odin-lint.lock.json`. Add `.work/`
+Review and commit `tool/run-odin-lint.py` and `odin-lint.lock.json`. Add `.work/`
 to the project's `.gitignore`. Keep the lock file in the project root: cache
 files default to `.work/odin-lint/` next to it, outside the linter's source graph.
 
@@ -167,7 +169,7 @@ assumes a single-package application named `src` in `src/`:
 odin check src -vet -vet-tabs -vet-using-param -vet-nil-deref \
   -vet-uninitialized -vet-atomic-access -strict-style -warnings-as-errors \
   -vet-unused-procedures -vet-packages:src -strict-style-packages:src
-python3 tools/run-odin-lint.py odin-lint.lock.json --root . src
+python3 tool/run-odin-lint.py odin-lint.lock.json --root . src
 ```
 
 A Make target makes the ordering explicit:
@@ -179,7 +181,7 @@ check:
 	odin check src $(ODIN_VET_FLAGS) -vet-unused-procedures -vet-packages:src -strict-style-packages:src
 
 lint: check
-	python3 tools/run-odin-lint.py odin-lint.lock.json --root . src
+	python3 tool/run-odin-lint.py odin-lint.lock.json --root . src
 ```
 
 For multiple packages, list the actual first-party package names with
@@ -201,7 +203,7 @@ run compiler checks. For a library, use the appropriate `-no-entry-point` compil
 check. Pass custom mappings separately to the analyzer:
 
 ```sh
-python3 tools/run-odin-lint.py odin-lint.lock.json \
+python3 tool/run-odin-lint.py odin-lint.lock.json \
   --root . --source-root app/src/main/odin \
   --collection ui=vendor/ui-library app/src/main/odin
 ```
@@ -230,7 +232,7 @@ zeros and non-integers fail setup before compiler/cache access. All other build
 flags and compiler identity checks remain fixed:
 
 ```sh
-ODIN_LINT_THREAD_COUNT=1 python3 tools/run-odin-lint.py odin-lint.lock.json --version
+ODIN_LINT_THREAD_COUNT=1 python3 tool/run-odin-lint.py odin-lint.lock.json --version
 ```
 
 The effective thread flag is included in the cache key. Unset and explicit `2`
@@ -245,7 +247,7 @@ to an absolute directory in your existing user-owned tool store. For example:
 
 ```sh
 export ODIN_LINT_CACHE="$HOME/.cache/odin-lint"
-python3 tools/run-odin-lint.py odin-lint.lock.json --version
+python3 tool/run-odin-lint.py odin-lint.lock.json --version
 ```
 
 The directory is created when absent. With the variable unset or empty, the
@@ -257,7 +259,7 @@ directory. Use a directory writable only by trusted users: cached binaries are
 executed. A cache error is a setup failure, with no silent fallback or pin change.
 
 ```sh
-python3 tools/run-odin-lint.py odin-lint.lock.json --version
+python3 tool/run-odin-lint.py odin-lint.lock.json --version
 ```
 
 Upgrade deliberately: choose and review a new commit, obtain the runner from

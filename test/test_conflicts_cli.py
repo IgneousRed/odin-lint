@@ -1,11 +1,10 @@
 """Compiler-backed transformations that must preserve other lint contracts."""
 
 import os
-import shlex
 import subprocess
 import unittest
 
-from test_cli import section
+from test_cli import ODIN_FLAGS, section
 import test_policies_cli as policies
 
 
@@ -17,7 +16,7 @@ class ConflictTests(unittest.TestCase):
 
     def check_strict(self, directory):
         result = subprocess.run([os.environ.get('ODIN', 'odin'), 'check', str(directory),
-                                 '-no-entry-point', *shlex.split(os.environ.get("ODIN_FLAGS", "-thread-count:2")), '-vet', '-vet-tabs',
+                                 '-no-entry-point', *ODIN_FLAGS, '-vet', '-vet-tabs',
                                  '-vet-using-param', '-vet-nil-deref', '-vet-uninitialized',
                                  '-vet-atomic-access', '-strict-style', '-warnings-as-errors',
                                  '-vet-packages:api,tools', '-strict-style-packages:api,tools'],
