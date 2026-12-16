@@ -1,4 +1,74 @@
-#!/bin/sh
-set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-exec "$root/tool/dev" check-deps "$root" "$@"
+#!/usr/bin/env python3
+"""Validate the project's public pins and report available upstream revisions."""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def upstream(url, *, release=False):
+    # Never send credentials or consult a personal curl configuration.
+    command = ["curl", "-qfsSL", "--proto", "=https", "--max-time", "45"]
+    if release:
+        final = subprocess.check_output([*command, "-I", "-o", os.devnull, "-w", "%{url_effective}", url],
+                                        text=True)
+        prefix = url.removesuffix("latest") + "tag/"
+        if not final.startswith(prefix) or not final[len(prefix):]:
+            raise ValueError("unrecognized public release URL for " + url)
+        return final[len(prefix):]
+    return json.loads(subprocess.check_output([*command, url]))
+
+
+def check(offline):
+    compiler = runpy.run_path(str(ROOT / "tool/odin-path"))
+    revision = compiler["REV"]
+    flake = (ROOT / "flake.nix").read_text()
+    if (not re.fullmatch("[0-9a-f]{40}", revision)
+            or not all(re.fullmatch("[0-9a-f]{64}", compiler[key]) for key in ("SOURCE", "TREE"))
+            or f'https://codeload.github.com/odin-lang/Odin/tar.gz/{revision}"' not in flake
+            or f'sha256 = "{compiler["SOURCE"]}";' not in flake):
+        raise ValueError("compiler source mismatch")
+    nodes = json.loads((ROOT / "flake.lock").read_text())["nodes"]
+    catalog = nodes["nixpkgs"]["locked"]
+    rev = catalog["rev"]
+    if (set(nodes) != {"root", "nixpkgs"} or nodes["root"]["inputs"] != {"nixpkgs": "nixpkgs"}
+            or nodes["nixpkgs"]["original"] != {"owner": "NixOS", "repo": "nixpkgs", "type": "github", "rev": rev}
+            or not all(catalog[k] == v for k, v in nodes["nixpkgs"]["original"].items())
+            or not re.fullmatch("[0-9a-f]{40}", rev)
+            or f'inputs.nixpkgs.url = "github:NixOS/nixpkgs/{rev}";' not in flake
+            or not catalog["narHash"].startswith("sha256-")
+            or len(base64.b64decode(catalog["narHash"][7:], validate=True)) != 32):
+        raise ValueError("invalid Linux catalog lock")
+    fuzz = runpy.run_path(str(ROOT / "tool/fuzz-tools"))["pin"]()
+    print(f"Odin {revision}, Linux nixpkgs {rev}, odin-fuzz {fuzz['revision']}")
+    if offline:
+        return
+    github = "https://github.com/"
+    for repo in ("odin-lang/Odin", "IgneousRed/odin-fuzz"):
+        print(repo, "latest release:", upstream(github + repo + "/releases/latest", release=True))
+    current = subprocess.check_output(
+        ["git", "-c", "credential.helper=", "ls-remote", "--exit-code",
+         github + "NixOS/nixpkgs.git", "refs/heads/nixos-26.11"], text=True, timeout=60,
+        env={"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1",
+             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"})
+    print("NixOS/nixpkgs nixos-26.11:", current.split()[0])
+    for formula in ("python@3.15", "llvm", "lld", "z3"):
+        info = upstream(f"https://formulae.brew.sh/api/formula/{formula}.json")
+        print("Homebrew", formula, info["versions"]["stable"], "revision", info["revision"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true")
+    try:
+        check(parser.parse_args().offline)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f"Dependency check incomplete: {error}")

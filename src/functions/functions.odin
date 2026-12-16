@@ -931,20 +931,11 @@ metadata_string :: proc(literal: string) -> (string, bool) {
 	}
 	bytes := make([dynamic]byte, 0, len(body))
 	for len(body) > 0 {
-		segment := body
-		if len(body) >= 2 && body[0] == '\\' && body[1] >= '0' && body[1] <= '7' {
-			if len(body) < 4 {
-				return "", false
-			}
-			// dev-2026-10's octal branch inspects its entire remaining input,
-			// rather than just two further digits. Bound it to one escape.
-			segment = body[:4]
-		}
-		r, multiple_bytes, tail, ok := strconv.unquote_char(segment, escaped_quote)
-		if !ok {
+		r, multiple_bytes, tail, err := strconv.unquote_char(body, escaped_quote)
+		if err != .None {
 			return "", false
 		}
-		body = body[len(segment)-len(tail):]
+		body = tail
 		if multiple_bytes {
 			encoded, width := utf8.encode_rune(r)
 			append(&bytes, ..encoded[:width])

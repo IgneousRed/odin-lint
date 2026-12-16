@@ -303,7 +303,7 @@ class ProjectPolicyTests(unittest.TestCase):
         effect = self.write("src/effects/effects.odin", "package effects\nVALUE :: 1\n")
         (self.root / "shortcut").symlink_to(effect.parent, target_is_directory=True)
         source = self.write("src/functions/functions.odin", 'package functions\nimport "../../shortcut"\n'
-                            'probe :: proc() -> int {return effects.VALUE}\n')
+                            'probe :: proc() -> int {return shortcut.VALUE}\n')
         self.check(source.parent)
         self.assertIn("ARCH001", self.lint(source))
         self.write("src/effects/io/io.odin", "package io\nVALUE :: 1\n")
@@ -312,14 +312,19 @@ class ProjectPolicyTests(unittest.TestCase):
         self.check(source.parent)
         self.assertIn("ARCH001", self.lint(source))
 
-    def test_relative_import_aliases_count_consumers_with_package_names(self):
+    def test_relative_import_aliases_count_default_and_explicit_consumers(self):
         api = self.write("src/api/api.odin", "package api\n" + section("Procedures", "Public")
                          + "entry :: proc() -> int {return value()}\nvalue :: proc() -> int {return 1}\n")
         (self.root / "shortcut").symlink_to(api.parent, target_is_directory=True)
-        consumer = self.write("tools/tools.odin", 'package tools\nimport "../shortcut"\n'
-                              'invoke :: proc() -> int {return api.value()}\n')
-        self.check(consumer.parent)
-        self.assertEqual(self.lint(api), "")
+        for alias, name in (("", "shortcut"), ("api ", "api")):
+            with self.subTest(name=name):
+                consumer = self.write("tools/tools.odin", "package tools\n" + section("Imports", "Project")
+                                      + f'import {alias}"../shortcut"\n' + section("Constants", "Public")
+                                      + f"Alias :: {name}.value\n" + section("Procedures", "Public")
+                                      + f"invoke :: proc() -> int {{return {name}.value()}}\n")
+                self.check(consumer.parent)
+                self.assertEqual(self.lint(api), "")
+                self.assertIn("SECTION003", self.lint(consumer))
 
     def test_nested_import_aliases_resolve_until_stable(self):
         effect = self.write("src/effects/effects.odin", "package effects\nVALUE :: 1\n")
@@ -330,7 +335,7 @@ class ProjectPolicyTests(unittest.TestCase):
         (real / "leaf").symlink_to(effect.parent, target_is_directory=True)
         source = self.write("src/functions/functions.odin", 'package functions\n'
                             'import "../../shortcut/nested/nested/leaf"\n'
-                            'probe :: proc() -> int {return effects.VALUE}\n')
+                            'probe :: proc() -> int {return leaf.VALUE}\n')
         self.check(source.parent)
         self.assertIn("ARCH001", self.lint(source))
 

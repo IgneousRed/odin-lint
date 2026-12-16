@@ -1,27 +1,35 @@
 # Fuzzing the CLI
 
-Run `./tool/dev make precommit` before deciding to commit. It checks dependency
-updates, then runs `make verify` and the macOS fuzz gate (`make fuzz`). On other
-hosts, run `./tool/dev make verify` locally and
-obtain matching local macOS fuzz verification for the same sources. Verification
-runs locally. A missing toolchain, failed build/discovery or absent coverage
-feedback is incomplete verification.
+Run the instrumented macOS gate for changes affecting input robustness,
+parser recovery, memory safety or the campaign itself, when explicitly requested,
+and for every release. Use focused tests for unrelated changes. Release validation
+includes the online dependency check, full `make verify` and `make fuzz`.
+On other hosts, run the affected checks locally and obtain required macOS
+coverage for the same inputs. A missing toolchain, failed build/discovery or
+absent coverage feedback is incomplete verification.
 
 ## Setup and execution
 
-Install Nix once and Xcode Command Line Tools. The gate requires macOS arm64 and
-`/usr/bin/sandbox-exec`. The locked Nix environment supplies Python, Git, the
-exact Odin source, rebuilt Python 3.15.2 and matching LLVM 23.1.6 tools on
-macOS 26 or later. The ordinary development environment excludes fuzzer tooling;
-the optional `fuzz` profile adds the pinned package when requested.
-Check the selected tools:
+Start with [Apple Silicon setup](../README.md#apple-silicon). The gate also
+requires `/usr/bin/sandbox-exec`. Use Odin dev-2026-12 built with Homebrew
+LLVM 23.1.7. The compiler, Clang and LLD must agree on the LLVM version.
+Keep the optional `fuzz` profile separate from ordinary development.
+Install the [0.8.0 CLI](https://github.com/IgneousRed/odin-fuzz/blob/c99d6a252faf1a77648e39f2d64abad31b953f1c/GUIDE.md)
+from the exact [source lock](../tool/odin-fuzz.lock.json) and check the selected tools:
 
 ```sh
 ./tool/dev odin report
+./tool/dev --profile fuzz setup
 ./tool/dev --profile fuzz odin-fuzz doctor
 ```
 
-No Python packages or sibling checkout are required.
+Only setup downloads a missing source archive. It retains the verified archive
+and tree in `~/.local/share/dev-pool/odin-fuzz/archives/`. Use
+`./tool/dev --profile fuzz setup --offline` to reuse the archive. Activation
+checks the installed files against it. The CLI builds its scanner on demand
+from its matching source and caches it by source and compiler digest beneath
+`~/.local/share/dev-pool/odin-fuzz/scanner/`. No Python packages or sibling
+checkout are required.
 
 ```sh
 ./tool/dev make fuzz-prepare # Materialize and compiler-check seed projects
@@ -33,55 +41,44 @@ No Python packages or sibling checkout are required.
 `FUZZ_THREADS` selects the target compiler's positive thread count (default `2`).
 The direct driver accepts `--thread-count`; the selected value is forwarded to
 both LLVM-IR and fallback ASan builds and retained in `verification.json`.
+Automatic scanner builds receive the same selection.
 Seed compiler checks retain their separate per-invocation `ODIN_FLAGS`. To run
 every compiler path with one thread, including the standalone distribution tests:
 
 ```sh
-NIX_CONFIG='cores = 1' ODIN_LINT_THREAD_COUNT=1 ./tool/dev make precommit \
+./tool/dev make release-check \
   ODIN_FLAGS=-thread-count:1 FUZZ_THREADS=1
 ```
 
 These selections do not change the default compiler settings or substitute the
-locked compiler/scanner. `NIX_CONFIG` applies before initial package realization.
+locked compiler/scanner.
 
 `make fuzz` completes its compiler/self-lint prerequisite in the active environment
-and then enters the optional profile. `make verify` and ordinary setup do not
+and then enters the optional profile. Use `make fuzz-run` for the campaign alone
+when matching compiler and self-lint results are already available. It retains
+the same seed checks, instrumentation and coverage requirements.
+`make verify` and ordinary setup do not
 realize the fuzzer. `make fuzz-prepare` needs only the declared compiler and may
 run without the fuzzer installed. Linux retains compiler-only preparation and
 obtains its required fuzz evidence from macOS.
 
-Nix packages odin-fuzz 0.7.1 at full commit
-`3dcac262fd40b90ff08cc287472c6eab8d379311` from
-[IgneousRed/odin-fuzz](https://github.com/IgneousRed/odin-fuzz), using the fixed
-source hash in `nix/odin-fuzz-source.nix` and the canonical Nix recipe imported from that same source, without
-patches. It uses the same pinned `nix-deps` toolchain as this checkout.
-The canonical package owns the immutable scanner and tool paths;
-`tool/fuzz.py` invokes the packaged CLI without cloning or managing a scanner
-cache. Upgrades are explicit changes to the Nix declarations. Each run copies the
+Use the pinned [public CLI](https://github.com/IgneousRed/odin-fuzz) and its
+published adoption guide. Do not substitute an ambient scanner or a different
+compiler. Missing or stale inputs are setup failures.
+
+Each run copies the
 current `src`, `VERSION` and root `odin-fuzz.json` into `.work/fuzz/target`.
 `test/fuzz/*.json` stores seed projects as path-to-source mappings, materialized
 under that target's `inputs/`. Each seed package passes compiler checks before
 exploration. Fixture source remains data in the repository so ordinary self-lint
 does not analyze deliberate violations as part of its own saved project graph.
 
-Both Make targets and direct `tool/fuzz.py` calls require a matching locked
-dependency setup before preparing inputs or invoking tools. The driver evaluates
-this checkout's declared Nix profile offline, without realizing packages,
-using system tools and the standard Nix bootstrap location rather than ambient
-executable directories. It compares the output path with the active environment,
-selects compiler and fuzzer executables from its immutable manifest, and checks
-their resolved store paths against its `bin` entries. Missing tools, unavailable
-evaluation and a stale environment fail the gate. Exploration accepts only the
-current `fuzz-environment`; preparation accepts the current `dev-environment` or
-`fuzz-environment`. An ambient fuzzer cannot make the ordinary environment pass
-the exploration gate.
-
-Child commands receive the locked tool paths and a restricted environment;
+The driver verifies that the current compiler belongs to this checkout's
+selected profile before preparing the seeds. It uses a restricted environment;
 ambient `PATH`, `ODIN`, `ODIN_FUZZ*`, scanner caches and compiler/tool overrides
-cannot substitute another tool. The canonical fuzzer package also fixes its
-compiler, scanner and LLVM paths, and refuses unpackaged
-execution or a local scanner build fallback. Working-tree edits remain eligible;
-this gate checks dependency provenance and adds no test-suite prerequisite.
+must not substitute a tool. On Linux it checks the selected store path against
+the offline evaluation of the pinned environment. Preparation alone is not
+instrumented coverage.
 
 The configuration declares a free-argument CLI launch and fixed-root launches
 for aliases/callers, transaction/publication state, conditional declarations and
@@ -96,10 +93,8 @@ Persistent coverage-winning cases live in `.local/fuzz/corpus`. Unique reports,
 diagnostics and self-contained reproducer bundles live under
 `.work/fuzz/runs/runs/`. `verification.json` beside each safe `summary.json` records the
 linter version, Git revision, hashes of the actual staged sources/configuration,
-fuzzer executable, Nix environment, lock hash, budget, seed and process outcome.
-Each new run also registers `nix-environment` as a GC root retaining its tool
-closure while needed. Retire reproducible run roots after their last consumer;
-preserve necessary evidence and source/configuration hashes outside `.work/`.
+compiler and fuzzer paths, lock hash, budget, seed and process outcome.
+Preserve necessary evidence and source/configuration hashes outside `.work/`.
 Git HEAD alone does not identify uncommitted changes. Resolved historical runs
 are not permanent archives.
 
@@ -127,12 +122,12 @@ stop the gate. A summary alone does not establish the cause of a failure.
 For a confirmed finding, retain the identity and inputs, reduce it into a
 deterministic Odin/CLI regression, and compiler-check a semantic reproducer in
 its actual configuration. Parser or input robustness failures remain distinct from wrong-policy
-diagnostics. Rerun affected checks and the precommit gate after fixes. Timeouts
+diagnostics. Rerun affected checks and the instrumented gate after fixes. Timeouts
 and unconfirmed signals require triage; they are not confirmed bugs.
 
-Confirm the required Odin compiler commit (`9a6991685`/`9a69916`) with
+Confirm the required Odin compiler commit (`709b1cf51`/`709b1cf`) with
 `./tool/dev odin version` before verification. Compiler upgrades require an
-explicit compatibility update to the shared toolchain. Keep reports and
+explicit compatibility update and matching instrumentation. Keep reports and
 persistent corpus in the machine-local area.
 
 ## Retention

@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import runpy
 import shutil
 import shlex
 import subprocess
@@ -26,54 +27,45 @@ def run(*args, **kwargs):
 
 def locked_setup(require_fuzzer):
     try:
-        selected = os.environ.get("PROJECT_NIX_ENVIRONMENT", "")
-        if not selected or not Path(selected).is_absolute():
-            raise ValueError("no selected Nix environment")
-        environment = Path(selected).resolve(strict=True)
-        if environment.parent != STORE:
-            raise ValueError("the selected environment is outside the Nix store")
+        if os.environ.get("PROJECT_ROOT") != str(ROOT):
+            raise ValueError("activate this checkout")
         host = (sys.platform, platform.machine().lower())
-        systems = {("darwin", "arm64"): "aarch64-darwin",
-                   ("darwin", "aarch64"): "aarch64-darwin",
-                   ("linux", "x86_64"): "x86_64-linux"}
-        if host not in systems:
-            raise ValueError("no locked environment for this host")
-        exported = {name: os.environ[name] for name in
-                    ("HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "TZ", "TERM", "REVISION", "ODIN_FLAGS")
-                    if name in os.environ}
-        exported["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-        profiles = ["fuzz"] if require_fuzzer else ["dev", "fuzz"]
-        for profile in profiles:
-            evaluation = subprocess.run(
-                [str(ROOT / "tool" / "dev"), "--eval",
-                 "packages." + systems[host] + "." + profile + "-environment.outPath",
-                 "--raw", "--offline", "--option", "allow-import-from-derivation", "false"],
-                text=True, capture_output=True, env=exported)
-            if not evaluation.returncode and evaluation.stdout.strip() == str(environment):
-                break
+        if host == ("darwin", "arm64"):
+            launcher = runpy.run_path(str(ROOT / "tool/native"))
+            compiler = launcher["compiler_root"](True)
+            exported = launcher["environment"]("odin", compiler, ROOT)
+            if ("PROJECT_NIX_ENVIRONMENT" in os.environ or
+                    any(os.environ.get(name) != exported[name] for name in
+                        ("PROJECT_NATIVE_PROFILE", "PROJECT_NATIVE_ENVIRONMENT", "ODIN", "ODIN_ROOT"))):
+                raise ValueError("the selected compiler does not match this checkout")
+            if require_fuzzer:
+                if not os.environ.get("ODIN_FUZZ"):
+                    raise ValueError("activate the fuzz profile")
+                tools = runpy.run_path(str(ROOT / "tool/fuzz-tools"))["package"]()
+                if any(os.environ.get(name) != path for name, path in tools.items()):
+                    raise ValueError("instrumented tools do not match the pinned package")
+                exported.update(tools)
+        elif host == ("linux", "x86_64") and not require_fuzzer:
+            # Re-evaluate the exact Linux profile offline, not an ambient ODIN.
+            system = "/usr/bin:/bin:/nix/var/nix/profiles/default/bin"
+            clean = {k: os.environ[k] for k in ("HOME", "TMPDIR", "USER", "LANG") if k in os.environ}
+            selected = subprocess.check_output(
+                [str(ROOT / "tool/dev"), "--print-linux-environment"],
+                env={**clean, "PATH": system}, text=True).strip()
+            environment = Path(selected).resolve(strict=True)
+            compiler = environment / "bin/odin"
+            if (environment.parent != STORE or selected != os.environ.get("PROJECT_NIX_ENVIRONMENT")
+                    or STORE not in compiler.resolve(strict=True).parents or not os.access(compiler, os.X_OK)):
+                raise ValueError("invalid Linux compiler environment")
+            exported = {**clean, "PATH": f"{environment}/bin:{system}", "ODIN": str(compiler),
+                        "ODIN_ROOT": str(compiler.resolve().parents[1] / "share")}
         else:
-            raise ValueError("the selected environment does not match this checkout's Nix definitions")
-        manifest = json.loads((environment / "share" / "project-environment.json").read_text())
-        variables, unset = manifest["variables"], manifest["unset"]
-        if (type(manifest["schema"]) is not int or manifest["schema"] != 1
-                or not isinstance(variables, dict) or not isinstance(unset, list)
-                or any(not isinstance(value, str) for value in variables.values())):
-            raise ValueError("invalid locked environment manifest")
-        for name, executable in [("ODIN", "odin")] + ([("ODIN_FUZZ", "odin-fuzz")] if require_fuzzer else []):
-            path = Path(variables[name])
-            resolved = path.resolve(strict=True)
-            if (not path.is_absolute() or STORE not in resolved.parents
-                    or resolved != (environment / "bin" / executable).resolve(strict=True)
-                    or not path.is_file() or not os.access(path, os.X_OK)):
-                raise ValueError("the locked " + executable + " executable is unavailable")
-        exported.update(variables)
-        for name in unset:
-            exported.pop(name, None)
-        exported["PATH"] = os.pathsep.join((str(environment / "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"))
-        exported["PROJECT_ROOT"] = str(ROOT)
-        exported["PROJECT_NIX_ENVIRONMENT"] = str(environment)
+            raise ValueError("no locked environment for this host and profile")
+        for key in ("ODIN_FLAGS", "REVISION"):
+            if key in os.environ:
+                exported[key] = os.environ[key]
         return exported
-    except (OSError, ValueError, TypeError, KeyError) as error:
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit("Locked fuzz dependency setup unavailable: " + str(error)
                          + ". Use ./tool/dev make fuzz for exploration or ./tool/dev make fuzz-prepare for preparation.") from error
 
@@ -146,14 +138,15 @@ def main():
     if sys.platform != "darwin":
         raise SystemExit("The required fuzz gate runs on macOS; obtain matching local macOS verification on other hosts.")
     tool = environment["ODIN_FUZZ"]
-    run(tool, "doctor", env=environment)
+    command = [sys.executable, "-SB", tool]
+    run(*command, "doctor", env=environment)
     source_hashes = {str(p.relative_to(target)): hashlib.sha256(p.read_bytes()).hexdigest()
                      for p in sorted(target.rglob("*")) if p.is_file()}
     identity = {"version": (target / "VERSION").read_text().strip(),
                 "revision": source_revision(environment),
-                "odin_fuzz_executable": tool, "project_nix_environment": environment["PROJECT_NIX_ENVIRONMENT"],
+                "odin_fuzz_executable": tool, "compiler": environment["ODIN"],
                 "budget": args.budget, "seed": args.seed, "thread_count": args.thread_count,
-                "flake_lock_sha256": hashlib.sha256((ROOT / "flake.lock").read_bytes()).hexdigest(),
+                "fuzz_lock_sha256": hashlib.sha256((ROOT / "tool/odin-fuzz.lock.json").read_bytes()).hexdigest(),
                 "driver_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                 "target_sha256": source_hashes}
     expected = json.loads((target / "odin-fuzz.json").read_text())["applications"]
@@ -161,7 +154,7 @@ def main():
     before = set(output.glob("runs/*/summary.json"))
     with tempfile.NamedTemporaryFile(mode="w", prefix="explore-", suffix=".log",
                                      dir=WORK, delete=False) as log:
-        result = subprocess.run([tool, "explore", str(target),
+        result = subprocess.run([*command, "explore", str(target),
                                  "--work-dir", str(output), "--corpus-dir", str(CORPUS),
                                  "--budget", str(args.budget), "--seed", str(args.seed),
                                  "--thread-count", str(args.thread_count)],
@@ -172,7 +165,6 @@ def main():
     summary_path = summaries.pop()
     summary = json.loads(summary_path.read_text())
     complete = summary_complete(summary, expected)
-    run(ROOT / "tool" / "retain-nix-environment", summary_path.parent / "nix-environment", env=environment)
     identity.update(process_exit=result.returncode, gate_passed=result.returncode == 0 and complete)
     summary_path.with_name("verification.json").write_text(json.dumps(identity, indent=2) + "\n")
     print("Fuzz summary:", summary_path, flush=True)

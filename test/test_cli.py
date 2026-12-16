@@ -11,7 +11,9 @@ import unittest
 
 PROJECT = Path(__file__).resolve().parents[1]
 ODIN_FLAGS = shlex.split(os.environ.get("ODIN_FLAGS", "-thread-count:2"))
-BINARY = PROJECT / ".work" / "build" / "odin-lint"
+BINARY = (Path(os.environ["ODIN_LINT_NATIVE_BINARY"])
+          if os.environ.get("PROJECT_NATIVE_PROFILE") == "odin"
+          else PROJECT / ".work" / "build" / "odin-lint")
 
 
 def section(kind, visibility):

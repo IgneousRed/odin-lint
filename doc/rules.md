@@ -84,7 +84,10 @@ collections. Existing project/source/collection roots and selected files use
 canonical filesystem identities, so a symlink ancestor does not change source
 roles. The CLI records canonical directory-alias facts without traversing
 symlink trees. Relative import targets use those facts, including nested
-aliases, for both role checks and symbol resolution. The pure API performs no
+aliases, for both role checks and symbol resolution. The local import name is
+the explicit alias or the last component of the written import path, not the
+target package declaration. A final `.` or `..` uses the resolved directory name.
+The pure API performs no
 filesystem I/O and resolves import aliases only when its caller supplies those
 facts. Ordinary, raw, triple-quoted, and indented triple-quoted imports use one
 decoded value for grouping, clock, and dependency rules. Prefix lookalikes are

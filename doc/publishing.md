@@ -1,13 +1,13 @@
 # Publishing and releases
 
 Source repository: [IgneousRed/odin-lint](https://github.com/IgneousRed/odin-lint).
-The code is released under the [Zero-Clause BSD license](../LICENSE): unrestricted
+The native launcher and publication checker use the [MIT license](../tool/LICENSE.native).
+The linter is released under the [Zero-Clause BSD license](../LICENSE): unrestricted
 use, copying, modification and redistribution, with or without a fee, as is and
 without warranty.
 
-Compiler checks, self-lint and
-the full Odin/CLI suite, including independent distribution tests, remain required
-for code changes.
+Select [checks by impact](../README.md#verification)
+for ordinary changes. Reuse matching evidence and verify new interactions after integration.
 
 Releases distribute source with fixed version tags and full commit-SHA pins.
 Consumers build their chosen revision with the canonical Nix package or the
@@ -18,13 +18,15 @@ and a Marketplace action are outside the current distribution scope.
 
 Publish only portable source, tests, reviewed build recipes and documentation.
 
-Use the selected shared publication checker before committing and publishing:
+Use the standalone checker with Python 3.9 or later and Git. Check the index
+before committing and the exact outgoing commit before publishing:
 
 ```sh
-./tool/dev check-publication --staged
-./tool/dev check-publication --revision HEAD
+./tool/check-publication --staged
+./tool/check-publication --revision HEAD
 ```
 
+The pre-commit hook runs the staged check when enabled. Otherwise run it manually.
 The staged check inspects indexed bytes, not unrelated ignored/untracked files.
 The revision check inspects that exact commit. Neither certifies the absence of
 all secrets or audits old ancestry: manually review the outgoing commits and
@@ -34,10 +36,10 @@ When existing content is reclassified to lower visibility, identify affected
 owned history/tags, source archives and pinned consumers before coordinated
 sanitation. Do not claim erasure of host caches, forks or other clones.
 
-Run `./tool/dev make precommit` and review the publication diff. Before every
-commit, run the read-only `./tool/check-deps` update report; `precommit` runs
-this first. Report available updates without silently changing the locks. Network
-or unsupported-source errors leave that check incomplete. The full suite includes an
+Review the publication diff. Run the online [dependency report](dependency-check.md)
+only for dependency changes, requested dependency maintenance and release preparation.
+Report available updates without silently changing the locks. Network or
+unsupported-source errors leave that check incomplete. The full suite includes an
 independent consumer installation with a local Git transport fixture. It does
 not prove that the GitHub URL is available.
 
@@ -48,38 +50,17 @@ local; there is no GitHub Actions workflow or hosted-check release prerequisite.
 
 ## Local toolchain and verification
 
-### Vendored launcher maintenance
-
-`tool/dev` and `tool/environment-exec.py` are unmodified vendored files
-from `nix-deps`, using the logical source name `nix-project-dev`.
-`nix-project-dev.lock.json` records their source version,
-exact commit and SHA-256 digests. Keep the lock in source exports alongside the
-executables. Activation reads neither this lock nor the owner repository; each
-project still owns its Nix recipes, profiles and source allowlist.
-
-Keep both launchers synchronized with the pinned source.
-`./tool/dev python3 test/test_dev.py` checks
-their bytes and executable modes against the tracked lock offline, without Git
-or the owner checkout. It also retains this project's capture-root contract and
-stronger private-input and declared-shell checks; generic launcher behavior is
-covered by the pinned owner's common suite.
-
-### Compiler and project checks
-
-Use the Odin dev-2026-11a compiler commit `9a6991685`/`9a69916` documented in
-README. Use the locked environment through `tool/dev`, which supplies the
-compiler from the pinned `nix-deps` input, with LLVM 23.1.6 on Apple Silicon
-macOS and the separate LLVM 22 recipe on Linux. Native Linux builds are
-unverified. Confirm the selected compiler with `./tool/dev odin version` and
-`./tool/dev odin report`; see
-[fuzzing setup](fuzzing.md). Python tooling uses the standard library without an
-arbitrary minor-version support floor.
+Follow [setup](../README.md#build-and-use) from a clean checkout. Confirm
+`./tool/dev odin version` and `./tool/dev odin report` before verifying. Run
+the offline launcher tests when changing compiler provisioning. Verify release
+inputs from a clean export with public downloads, including the separate
+[fuzzing setup](fuzzing.md), and audit outgoing links and release notes.
 
 Update the compiler pin, compatibility docs and fixture checks together. The exact
 pin reflects parser and boundary-model compatibility. Validate a new host or
 compiler with its actual targets, collections and defines before claiming support.
-Compiler checks, freshly built self-lint, the Odin/CLI/distribution suite and
-macOS fuzzing remain local verification requirements through `./tool/dev make precommit`.
+Every release requires the online dependency report, compiler checks, freshly built
+self-lint, the full Odin/CLI/distribution suite and instrumented macOS fuzzing.
 
 Each consuming project retains its own compiler entry points, collections,
 defines and targets, then calls its pinned native package or standalone runner.
@@ -94,7 +75,7 @@ findings; describe diagnostic changes in release notes. Leave updates to each
 consumer's explicit commit-pin change.
 
 For a release, update `VERSION`, document changes and the supported toolchain,
-run `./tool/dev make precommit`, commit, and validate the public consumer bootstrap for that
+run `./tool/dev make release-check`, commit, and validate the public consumer bootstrap for that
 commit. Tag that locally verified commit as `vVERSION` and publish its notes.
 Keep public release tags fixed.
 Consumers resolve the release to a full SHA and record that immutable pin.

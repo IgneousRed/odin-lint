@@ -1,115 +1,70 @@
 {
-  description = "Locked local tools and source-independent odin-lint package";
+  description = "Odin Lint x86_64 Linux compatibility environment";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/58ac2f0e900fb9d4929b18f4e4c5864aeabeb978";
 
-  inputs = {
-    nix-deps.url = "github:IgneousRed/nix-deps/008499df770f25474e93888ac34eb1ce02e77929";
-    nixpkgs.follows = "nix-deps/nixpkgs";
-  };
-
-  outputs = { self, nix-deps, nixpkgs }:
+  outputs = { self, nixpkgs }:
     let
-      systems = [ "aarch64-darwin" "x86_64-linux" ];
-      forSystems = nixpkgs.lib.genAttrs systems;
-      environment = system: withFuzzer:
-        assert !withFuzzer || system == "aarch64-darwin";
-        let
-          pkgs = nix-deps.lib.pkgs.${system};
-          toolchain = nix-deps.lib.toolchain.${system};
-          python = toolchain.python;
-          fuzzSource = pkgs.callPackage ./nix/odin-fuzz-source.nix { };
-          # Evaluate upstream recipe code without import-from-derivation, while
-          # retaining the canonical payload derivation and exact package reuse.
-          fuzzRecipeTree = builtins.fetchTree {
-            type = "github";
-            inherit (fuzzSource) owner repo rev;
-            narHash = fuzzSource.hash;
+      system = "x86_64-linux";
+      pkgs = import nixpkgs { inherit system; };
+      llvmPackages = pkgs.llvmPackages_22;
+      inherit (pkgs) lib;
+      # Preserve Odin's Linux bindings as well as the parser/compiler revision.
+      raylibStatic = (pkgs.raylib.override { sharedLib = false; }).overrideAttrs (old: {
+        cmakeFlags = builtins.filter (f: !(lib.hasPrefix "-DUSE_EXTERNAL_GLFW=" f)) old.cmakeFlags
+          ++ [ "-DUSE_EXTERNAL_GLFW=OFF" ];
+      });
+      odin = assert pkgs.odin.version == "dev-2026-11a" && pkgs.raylib.version == "6.2"
+        && llvmPackages.llvm.version == "22.1.8";
+        (pkgs.odin.override { inherit llvmPackages; }).overrideAttrs (old: {
+          version = "dev-2026-12";
+          src = pkgs.fetchurl {
+            name = "Odin-709b1cf510c95f4890976aae2f57e06e2efde230.tar.gz";
+            url = "https://codeload.github.com/odin-lang/Odin/tar.gz/709b1cf510c95f4890976aae2f57e06e2efde230";
+            sha256 = "c8a856c67d07dbc7990b965fa6cf39b9843a3af1883db466da9dfeffd2ae562f";
           };
-          fuzzer = pkgs.callPackage (fuzzRecipeTree.outPath + "/nix/package.nix") ({
-            inherit (toolchain) odin llvmPackages;
-            inherit (fuzzSource) src version;
-            patches = [ ];
-          } // pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
-            python3 = python;
-          });
-          tools = [
-            toolchain.odin
-            nix-deps.packages.${system}.check-publication
-            nix-deps.packages.${system}.check-deps
-            pkgs.gnumake
-            (toolchain.git or pkgs.git)
-            python
-            toolchain.llvmPackages.clang
-            toolchain.llvmPackages.llvm
-          ] ++ pkgs.lib.optionals withFuzzer [ fuzzer ];
-          variables = {
-            ODIN = "${toolchain.odin}/bin/odin";
-            ODIN_ROOT = "${toolchain.odin}/share";
-            PYTHON = "${python}/bin/python3";
-            PYTHONDONTWRITEBYTECODE = "1";
-            PYTHONNOUSERSITE = "1";
-          } // pkgs.lib.optionalAttrs withFuzzer {
-            ODIN_FUZZ = "${fuzzer}/bin/odin-fuzz";
-          };
-          unset = [ "PYTHONHOME" "PYTHONPATH" "VIRTUAL_ENV"
-            "ODIN_FUZZ_SCANNER" "ODIN_FUZZ_SCANNER_CACHE" ]
-            ++ pkgs.lib.optionals (!withFuzzer) [ "ODIN_FUZZ" ];
-          manifest = pkgs.writeTextDir "share/project-environment.json" (builtins.toJSON {
-            schema = 1;
-            inherit variables unset;
-          });
-          package = pkgs.buildEnv {
-            name = "odin-lint-${if withFuzzer then "fuzz" else "dev"}-environment";
-            paths = tools ++ [ manifest ];
-            pathsToLink = [ "/bin" ];
-            postBuild = ''
-              mkdir -p "$out/share"
-              ln -s ${manifest}/share/project-environment.json "$out/share/project-environment.json"
-            '';
-          };
-        in
-        { inherit pkgs toolchain python tools variables unset package; };
-    in
-    {
-      # Lazy component identities for portable native-unit verification/reuse.
-      lib.nativeToolchain = forSystems (system: (environment system false).toolchain);
-
-      packages = forSystems (system:
-        let
-          inherit (environment system false) pkgs toolchain package;
-          binary = pkgs.callPackage ./nix/package.nix ({
-            odin = toolchain.odin;
-            src = self;
-            revision = self.rev or "unknown";
-            development = !(self ? rev);
-          } // pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
-            stdenv = toolchain.llvmPackages.stdenv;
-          });
-        in
-        {
-          default = binary;
-          odin-lint = binary;
-          dev-environment = package;
-        } // pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
-          fuzz-environment = (environment system true).package;
+          # The catalog's Darwin linker patch targets November source and
+          # doesn't apply to December. This environment builds only for Linux.
+          patches = builtins.filter (p:
+            !(lib.hasSuffix "system-raylib.patch" (toString p)
+              || lib.hasSuffix "darwin-remove-impure-links.patch" (toString p))) old.patches;
+          postPatch = old.postPatch + ''
+            substituteInPlace build_odin.sh \
+              --replace-fail 'GIT_DATE=$(date +"%Y-%m")' 'GIT_DATE=2026-12
+            CPPFLAGS="$CPPFLAGS -DGIT_SHA=\"709b1cf51\""'
+          '';
+          postInstall = (if (old.postInstall or null) == null then "" else old.postInstall) + ''
+            rm -rf $out/share/vendor/raylib/linux $out/share/vendor/raylib/linux-arm64
+            mkdir -p $out/share/vendor/raylib/linux
+            ln -s ${raylibStatic}/lib/libraylib.a $out/share/vendor/raylib/linux/libraylib.a
+            ln -s ${lib.getLib pkgs.raylib}/lib/libraylib.so $out/share/vendor/raylib/linux/libraylib.so.620
+          '';
         });
-
-      devShells = forSystems (system:
-        let
-          inherit (environment system false) pkgs variables unset package;
-        in
-        {
-          default = pkgs.mkShellNoCC (variables // {
-            packages = [ package ];
-            PROJECT_NIX_ENVIRONMENT = toString package;
-            shellHook = "unset " + pkgs.lib.concatStringsSep " " unset;
-          });
-        } // pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
-          fuzz = let selected = environment system true; in
-            pkgs.mkShellNoCC (selected.variables // {
-              packages = [ selected.package ];
-              PROJECT_NIX_ENVIRONMENT = toString selected.package;
-              shellHook = "unset " + pkgs.lib.concatStringsSep " " selected.unset;
-            });
-        });
+      tools = [ odin pkgs.python315 pkgs.git pkgs.gnumake llvmPackages.clang llvmPackages.llvm ];
+      environment = pkgs.buildEnv {
+        name = "odin-lint-dev-environment";
+        paths = tools;
+        pathsToLink = [ "/bin" ];
+        # Keep the exact catalog available for subsequent offline evaluation.
+        postBuild = "ln -s ${nixpkgs.outPath} $out/catalog";
+      };
+      binary = pkgs.callPackage ./nix/package.nix {
+        inherit odin;
+        src = self;
+        revision = self.rev or "unknown";
+        development = !(self ? rev);
+      };
+    in {
+      packages.${system} = {
+        default = binary;
+        odin-lint = binary;
+        dev-environment = environment;
+      };
+      devShells.${system}.default = pkgs.mkShellNoCC {
+        packages = tools;
+        PROJECT_NIX_ENVIRONMENT = toString environment;
+        ODIN = "${odin}/bin/odin";
+        ODIN_ROOT = "${odin}/share";
+        PYTHON = "${pkgs.python315}/bin/python3";
+      };
     };
 }

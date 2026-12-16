@@ -46,15 +46,15 @@ class FuzzGateTests(unittest.TestCase):
     def test_make_activates_fuzz_profile_after_lint(self):
         result = subprocess.run(
             [shutil.which("make"), "--no-print-directory", "-n", "fuzz",
-             "ODIN=inert-odin", "PYTHON=inert-python", "REVISION=" + "a" * 40,
+             "PYTHON=inert-python", "REVISION=" + "a" * 40,
              "FUZZ_THREADS=1"],
-            cwd=PROJECT, env=os.environ | {"PROJECT_NIX_ENVIRONMENT": str(PROJECT)},
+            cwd=PROJECT, env=os.environ,
             text=True, capture_output=True, check=True)
         flags = os.environ.get("ODIN_FLAGS", "-thread-count:2")
         activation = f'./tool/dev --profile fuzz env ODIN_FLAGS="{flags}" inert-python tool/fuzz.py'
         self.assertIn(activation, result.stdout)
         self.assertIn("--thread-count 1", result.stdout)
-        self.assertLess(result.stdout.index(".work/build/odin-lint --root . src test"),
+        self.assertLess(result.stdout.index('/odin-lint" --root . src test'),
                         result.stdout.index(activation))
 
     def test_every_configured_launch_must_be_present_once(self):
@@ -120,13 +120,13 @@ class FuzzGateTests(unittest.TestCase):
             expected = [{"name": "cli", "path": "src"}]
             (target / "odin-fuzz.json").write_text(json.dumps({"applications": expected}), encoding="utf-8")
             (root / "tool").mkdir()
-            (root / "flake.lock").write_text("{}\n", encoding="utf-8")
+            (root / "tool/odin-fuzz.lock.json").write_text("{}\n", encoding="utf-8")
             summary_path = root / "runs" / "runs" / "test" / "summary.json"
             app = application("cli")
 
             def execute(command, **kwargs):
                 if "explore" in command:
-                    self.assertEqual(kwargs["env"]["ODIN_FUZZ"], command[0])
+                    self.assertEqual(command[:3], [sys.executable, "-SB", kwargs["env"]["ODIN_FUZZ"]])
                     self.assertEqual(command[command.index("--corpus-dir") + 1], str(root / ".local/fuzz/corpus"))
                     self.assertEqual(command[command.index("--thread-count") + 1], "1")
                     summary_path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,7 +146,7 @@ class FuzzGateTests(unittest.TestCase):
                          mock.patch.dict(main.__globals__, ROOT=root, WORK=root, CORPUS=root / ".local/fuzz/corpus",
                                          prepare=lambda _environment: target, run=mock.Mock(),
                                          locked_setup=lambda _required: {
-                                             "PROJECT_NIX_ENVIRONMENT": str(root),
+                                             "ODIN": str(root / "tool/odin"),
                                              "ODIN_FUZZ": str(root / "tool" / "odin-fuzz")}), \
                          mock.patch("subprocess.run", side_effect=execute), \
                          mock.patch("subprocess.check_output", return_value="a" * 40 + "\n"), \
@@ -172,143 +172,68 @@ class LockedDependencyTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name) / "source archive with spaces"
         (self.root / "tool").mkdir(parents=True)
-        self.store = self.root / "fixture-store"
-        self.environment = self.store / "locked-environment"
-        (self.environment / "bin").mkdir(parents=True)
-        (self.environment / "share").mkdir()
-        self.variables = {}
-        for name, executable in (("ODIN", "odin"), ("ODIN_FUZZ", "odin-fuzz")):
-            path = self.store / executable / "bin" / executable
-            path.parent.mkdir(parents=True)
-            path.write_text('#!/bin/sh\nprintf "%s\\n" "$ODIN" "${ODIN_FUZZ_SCANNER-unset}" '
-                            '"${ODIN_FUZZ_EXTRA-unset}" "$PATH" "$@" > "$0.observed"\n')
-            path.chmod(0o755)
-            (self.environment / "bin" / executable).symlink_to(path)
-            self.variables[name] = str(path)
-        self.variables["ODIN_ROOT"] = str(self.store / "odin" / "share")
-        (self.store / "odin" / "share").mkdir()
-        self.write_manifest()
-        self.development = self.store / "development-environment"
-        (self.development / "bin").mkdir(parents=True)
-        (self.development / "share").mkdir()
-        (self.development / "bin/odin").symlink_to(self.variables["ODIN"])
-        self.write_manifest(self.development,
-                            {key: value for key, value in self.variables.items() if key != "ODIN_FUZZ"})
-        (self.root / "selected-environment").write_text(str(self.environment) + "\n")
-        (self.root / "selected-dev-environment").write_text(str(self.development) + "\n")
-        launcher = self.root / "tool" / "dev"
-        launcher.write_text('''#!/bin/sh
-set -eu
-project=${0%/tool/dev}
-printf '%s\\n' "$@" > "$project/eval-arguments"
-printf '%s' "$PATH" > "$project/eval-path"
-case "$2" in
-    *.dev-environment.outPath) selection=selected-dev-environment ;;
-    *.fuzz-environment.outPath) selection=selected-environment ;;
-    *) exit 8 ;;
-esac
-IFS= read -r selected < "$project/$selection"
-printf '%s' "$selected"
-''')
-        launcher.chmod(0o755)
-        legacy = self.root / ".work" / "fuzz" / "tool" / "odin-fuzz"
-        legacy.parent.mkdir(parents=True)
-        legacy.write_text('#!/bin/sh\nexit 99\n')
-        legacy.chmod(0o755)
+        self.compiler = self.root / "compiler"
         self.setup = DRIVER["locked_setup"]
-        patches = [mock.patch.dict(self.setup.__globals__, ROOT=self.root, STORE=self.store),
-                   mock.patch.object(sys, "platform", "darwin"),
-                   mock.patch("platform.machine", return_value="arm64"),
-                   mock.patch.dict(os.environ, {
-            "PROJECT_NIX_ENVIRONMENT": str(self.environment),
-            "PATH": str(legacy.parent), "ODIN": str(legacy), "ODIN_ROOT": str(legacy.parent),
-            "ODIN_FUZZ": str(legacy), "ODIN_FUZZ_SCANNER": str(legacy),
-            "ODIN_FUZZ_SCANNER_CACHE": str(legacy.parent), "ODIN_FUZZ_EXTRA": str(legacy),
-            "CC": str(legacy), "LLVM_SYMBOLIZER_PATH": str(legacy),
-                   }, clear=True)]
-        for patch in patches:
+        self.launcher = runpy.run_path(str(PROJECT / "tool/native"))
+        self.launcher["compiler_root"] = mock.Mock(return_value=self.compiler)
+        injected = {name: "/ambient" for name in
+                    ("PATH", "CC", "ODIN_FUZZ", "ODIN_FUZZ_SCANNER", "ODIN_FUZZ_EXTRA",
+                     "ODIN_FUZZ_SCANNER_CACHE", "LLVM_SYMBOLIZER_PATH")}
+        for patch in (mock.patch.dict(self.setup.__globals__, ROOT=self.root),
+                      mock.patch.object(sys, "platform", "darwin"),
+                      mock.patch("platform.machine", return_value="arm64"),
+                      mock.patch("runpy.run_path", return_value=self.launcher),
+                      mock.patch.dict(os.environ, {
+                          **injected, "HOME": str(self.root), "PROJECT_ROOT": str(self.root),
+                          "PROJECT_NATIVE_PROFILE": "odin", "PROJECT_NATIVE_ENVIRONMENT": str(self.compiler),
+                          "ODIN": str(self.compiler / "odin"), "ODIN_ROOT": str(self.compiler),
+                      }, clear=True)):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def write_manifest(self, environment=None, variables=None):
-        environment = self.environment if environment is None else environment
-        variables = self.variables if variables is None else variables
-        (environment / "share" / "project-environment.json").write_text(json.dumps({
-            "schema": 1, "variables": variables, "unset": []}))
-
-    def test_archive_selects_only_manifest_tool_and_ignores_ambient_overrides(self):
-        environment = self.setup(True)
-        self.assertEqual(environment["ODIN_FUZZ"], self.variables["ODIN_FUZZ"])
-        self.assertEqual(environment["ODIN"], self.variables["ODIN"])
-        self.assertEqual(environment["ODIN_ROOT"], self.variables["ODIN_ROOT"])
-        self.assertEqual(environment["PATH"].split(os.pathsep),
-                         [str(self.environment / "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
-        for name in ("ODIN_FUZZ_SCANNER", "ODIN_FUZZ_SCANNER_CACHE", "ODIN_FUZZ_EXTRA", "CC", "LLVM_SYMBOLIZER_PATH"):
+    def test_prepare_only_revalidates_compiler_without_fuzzer_or_ambient_overrides(self):
+        environment = self.setup(False)
+        self.launcher["compiler_root"].assert_called_once_with(True)
+        self.assertEqual(environment["ODIN"], str(self.compiler / "odin"))
+        self.assertEqual(environment["ODIN_ROOT"], str(self.compiler))
+        self.assertNotIn("/ambient", environment["PATH"])
+        for name in ("ODIN_FUZZ", "ODIN_FUZZ_SCANNER", "ODIN_FUZZ_SCANNER_CACHE",
+                     "ODIN_FUZZ_EXTRA", "CC", "LLVM_SYMBOLIZER_PATH"):
             self.assertNotIn(name, environment)
-        subprocess.run([environment["ODIN_FUZZ"], "doctor"], env=environment, check=True)
-        observed = Path(environment["ODIN_FUZZ"] + ".observed").read_text().splitlines()
-        self.assertEqual(observed[:3], [self.variables["ODIN"], "unset", "unset"])
-        self.assertEqual(observed[-1], "doctor")
-        arguments = (self.root / "eval-arguments").read_text().splitlines()
-        self.assertEqual(arguments[:2], ["--eval", "packages.aarch64-darwin.fuzz-environment.outPath"])
-        self.assertIn("--offline", arguments)
-        self.assertEqual(arguments[-3:], ["--option", "allow-import-from-derivation", "false"])
-        self.assertEqual((self.root / "eval-path").read_text(), "/usr/bin:/bin:/usr/sbin:/sbin")
-        self.assertFalse((self.root / ".git").exists())
 
-    def test_missing_or_spoofed_environment_refuses_before_preparation(self):
-        for selected in ("", "relative", str(self.root)):
-            with self.subTest(selected=selected), \
-                 mock.patch.dict(os.environ, PROJECT_NIX_ENVIRONMENT=selected), \
-                 mock.patch.object(sys, "argv", ["fuzz.py"]), \
+    def test_mismatched_profile_refuses_before_preparation(self):
+        for name in ("PROJECT_ROOT", "ODIN", "ODIN_ROOT", "PROJECT_NATIVE_PROFILE",
+                     "PROJECT_NATIVE_ENVIRONMENT", "PROJECT_NIX_ENVIRONMENT"):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: "/other"}), \
+                 mock.patch.object(sys, "argv", ["fuzz.py", "--prepare-only"]), \
                  mock.patch.dict(DRIVER["main"].__globals__, prepare=mock.Mock()) as namespace:
                 with self.assertRaisesRegex(SystemExit, "Locked fuzz dependency setup unavailable"):
                     DRIVER["main"]()
                 namespace["prepare"].assert_not_called()
-        self.assertFalse((self.root / "eval-arguments").exists())
 
-    def test_changed_dependency_selection_refuses_stale_environment(self):
-        self.setup(True)
-        (self.root / "selected-environment").write_text(str(self.store / "upgraded-environment") + "\n")
-        with self.assertRaisesRegex(SystemExit, "does not match this checkout"):
+    def test_tampered_compiler_or_changed_selection_fails_closed(self):
+        self.launcher["compiler_root"].return_value = self.root / "new-compiler"
+        with self.assertRaisesRegex(SystemExit, "does not match"):
+            self.setup(False)
+        self.launcher["compiler_root"].side_effect = ValueError("tree integrity failure")
+        with self.assertRaisesRegex(SystemExit, "tree integrity"):
+            self.setup(False)
+
+    def test_exploration_rechecks_active_package_and_scanner_selection(self):
+        tools = {"ODIN_FUZZ": "/pinned/odin-fuzz", "ODIN_FUZZ_SCANNER_CACHE": "/scanner",
+                 "ODIN_FUZZ_LLVM_BIN": "/llvm", "ODIN_FUZZ_LLD_BIN": "/lld"}
+        self.launcher["package"] = mock.Mock(return_value=tools)
+        with self.assertRaisesRegex(SystemExit, "do not match"):
             self.setup(True)
-
-    def test_unavailable_nix_evaluation_fails_closed(self):
-        (self.root / "tool" / "dev").write_text('#!/bin/sh\nexit 7\n')
-        with self.assertRaisesRegex(SystemExit, "does not match this checkout"):
-            self.setup(True)
-
-    def test_missing_or_substituted_locked_tools_never_fall_back(self):
-        for name in ("ODIN", "ODIN_FUZZ"):
-            with self.subTest(name=name):
-                original = self.variables[name]
-                self.variables[name] = self.variables["ODIN" if name == "ODIN_FUZZ" else "ODIN_FUZZ"]
-                self.write_manifest()
-                with self.assertRaisesRegex(SystemExit, "executable is unavailable"):
-                    self.setup(True)
-                self.variables[name] = original
-        self.write_manifest()
-        Path(self.variables["ODIN_FUZZ"]).unlink()
-        with self.assertRaisesRegex(SystemExit, "Locked fuzz dependency setup unavailable"):
-            self.setup(True)
-
-    def test_prepare_only_requires_locked_compiler_without_fuzzer(self):
-        del self.variables["ODIN_FUZZ"]
-        self.write_manifest()
-        environment = self.setup(False)
-        self.assertEqual(environment["ODIN"], self.variables["ODIN"])
-        self.assertNotIn("ODIN_FUZZ", environment)
-        with self.assertRaisesRegex(SystemExit, "Locked fuzz dependency setup unavailable"):
-            self.setup(True)
-
-    def test_normal_profile_allows_preparation_and_refuses_ambient_fuzzer(self):
-        with mock.patch.dict(os.environ, PROJECT_NIX_ENVIRONMENT=str(self.development)):
-            environment = self.setup(False)
-            self.assertEqual(environment["ODIN"], self.variables["ODIN"])
-            self.assertNotIn("ODIN_FUZZ", environment)
-            with self.assertRaisesRegex(SystemExit, "does not match this checkout"):
-                self.setup(True)
-        self.assertFalse(Path(self.variables["ODIN_FUZZ"] + ".observed").exists())
+        with mock.patch.dict(os.environ, tools):
+            env = self.setup(True)
+            self.assertTrue(tools.items() <= env.items())
+            self.assertNotIn("ODIN_FUZZ_SCANNER", env)
+            self.assertNotIn("ODIN_FUZZ_EXTRA", env)
+            for name in tools:
+                with self.subTest(name=name), mock.patch.dict(os.environ, {name: "/ambient"}):
+                    with self.assertRaisesRegex(SystemExit, "do not match"):
+                        self.setup(True)
 
     def test_direct_archive_driver_refuses_without_locked_setup(self):
         driver = self.root / "tool" / "fuzz.py"

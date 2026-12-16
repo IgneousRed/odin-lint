@@ -1,197 +1,54 @@
 #!/bin/sh
-# Canonical project bootstrap. Only Nix and standard Unix tools are prerequisites.
+# Start the project's compiler tools without importing a populated checkout.
 set -eu
-
-fail() {
-    printf '%s\n' "dev: $*" >&2
-    exit 2
-}
-
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+cd "$root"
 profile=dev
 if [ "${1:-}" = --profile ]; then
-    [ "$#" -ge 2 ] || fail '--profile needs a profile name'
-    profile=$2
-    case "$profile" in
-        ''|*[!a-z0-9-]*|-*|*-) fail 'invalid environment profile name' ;;
-    esac
+    profile=${2:?missing profile}
     shift 2
 fi
-evaluation=
-if [ "${1:-}" = --eval ]; then
-    shift
-    [ "$#" -gt 0 ] && [ -n "$1" ] || fail '--eval requires an attribute'
-    evaluation=$1
-    shift
-fi
-project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-
-nix=$(command -v nix || true)
-if [ -z "$nix" ] && [ -x /nix/var/nix/profiles/default/bin/nix ]; then
-    nix=/nix/var/nix/profiles/default/bin/nix
-fi
-[ -n "$nix" ] || fail 'Nix is required. Install Nix once, then rerun this command; see the project setup guide.'
-case "$nix" in
-    /*) ;;
-    *) nix="$(pwd -P)/$nix" ;;
-esac
-# Both live commands and the last selected profile must survive scratch cleanup.
-roots="$project/.local/nix"
-if [ -L "$project/.local" ] || [ -L "$roots" ]; then
-    fail 'refusing symlinked .local or .local/nix state directory'
-fi
-mkdir -p "$roots"
-# Recover abandoned staging trees from killed runs without touching active runs.
-for stale in "$roots"/stage.*; do
-    [ -d "$stale" ] || continue
-    [ -f "$stale/pid" ] || continue
-    IFS= read -r stale_pid < "$stale/pid" 2>/dev/null || continue
-    case "$stale_pid" in
-        ''|*[!0-9]*) continue ;;
-    esac
-    if kill -0 "$stale_pid" 2>/dev/null; then
-        continue
-    fi
-    if [ -f "$stale/command-handoff" ]; then
-        # A killed launcher may leave its command running with this private root.
-        # Missing/incomplete handoff metadata is uncertain, not proof of exit.
-        [ -f "$stale/command-pid" ] || continue
-        IFS= read -r command_pid < "$stale/command-pid" 2>/dev/null || continue
-        case "$command_pid" in
-            ''|*[!0-9]*) continue ;;
-        esac
-        if kill -0 "$command_pid" 2>/dev/null; then
-            continue
+if [ "$#" -eq 0 ]; then set -- /bin/sh; fi
+case "$(uname -s):$(uname -m):$profile" in
+    Darwin:arm64:dev)
+        exec ./tool/native run odin "$@" ;;
+    Darwin:arm64:fuzz)
+        exec ./tool/native run odin python3 -IB tool/fuzz-tools "$@" ;;
+    Linux:x86_64:dev)
+        command -v nix >/dev/null || { echo 'Install Nix for the Linux LLVM 22 environment.' >&2; exit 2; }
+        # Only the named inputs enter the store, even in a Git-free checkout.
+        for dir in .work .local .local/nix; do
+            [ ! -L "$dir" ] || exit 2
+            mkdir -p "$dir"
+        done
+        stage=$(mktemp -d "$root/.work/linux-env.XXXXXXXX")
+        trap 'rm -rf -- "$stage"' EXIT
+        mkdir "$stage/nix"
+        for file in flake.lock flake.nix nix/package.nix; do
+            [ ! -L nix ] && [ -f "$file" ] && [ ! -L "$file" ] || exit 2
+            cp "$file" "$stage/$file"
+        done
+        id=$(cd "$stage" && sha256sum flake.lock flake.nix nix/package.nix | sha256sum)
+        link="$root/.local/nix/linux-${id%% *}"
+        if [ ! -e "$link" ]; then
+            [ "$1" != --print-linux-environment ] || exit 2
+            (cd "$stage" && nix --extra-experimental-features 'nix-command flakes' build \
+                --no-update-lock-file --out-link "$link" 'path:.#dev-environment')
         fi
-    elif [ -e "$stale/environment" ] || [ -L "$stale/environment" ]; then
-        # Older realized stages have no command-lifetime record; retain them.
-        continue
-    fi
-    rm -rf "$stale"
-done
-staging=$(mktemp -d "$roots/stage.XXXXXX")
-child=
-cleanup() {
-    if [ -n "$child" ]; then
-        kill -TERM "$child" 2>/dev/null || true
-        wait "$child" 2>/dev/null || true
-    fi
-    rm -rf "$staging" || return 0
-    # Release this invocation's root before notifying the optional host worker.
-    # Concurrent completions share one empty marker until the worker takes it.
-    case "${HOME:-}" in
-        /*)
-            queue="$HOME/.local/state/nix/gc-requests"
-            if [ -d "$queue" ] && ! mkdir -p "$queue/pending" 2>/dev/null; then
-                printf '%s\n' "dev: warning: could not queue Nix cleanup in $queue" >&2 || true
-            fi
-            ;;
-    esac
-}
-forward_signal() {
-    trap '' HUP INT TERM
-    if [ -n "$child" ]; then
-        kill -s "$1" "$child" 2>/dev/null || true
-        wait "$child" 2>/dev/null || true
-        child=
-    fi
-    exit "$2"
-}
-trap cleanup 0
-trap 'forward_signal HUP 129' HUP
-trap 'forward_signal INT 130' INT
-trap 'forward_signal TERM 143' TERM
-printf '%s\n' "$$" > "$staging/pid"
-source="$staging/source"
-mkdir "$source"
-
-stage() {
-    relative=$1
-    case "/$relative/" in
-        *//*|*/../*|*/./*|*/.git/*|*/.work/*|*/.private/*|*/.local/*|*/.vendor/*|*/.tmp/*|*/.deps/*|*/.venv/*|*/node_modules/*|*/results/*)
-            fail "invalid source input: $relative" ;;
-    esac
-    # find sees the listed entry and descendants, not symlinked ancestors.
-    input_path=$project
-    remaining=$relative
-    while :; do
-        input_path="$input_path/${remaining%%/*}"
-        [ ! -L "$input_path" ] || fail "source input contains symlinks: $relative"
-        case "$remaining" in
-            */*) remaining=${remaining#*/} ;;
-            *) break ;;
-        esac
-    done
-    [ -e "$project/$relative" ] || fail "missing source input: $relative"
-    # Escaping symlinks, private material and generated trees stay out of the flake snapshot.
-    invalid=$(find "$project/$relative" \( -type l -o -name .git -o -name .work -o -name .private -o -name .local -o -name .vendor -o -name .tmp -o -name .deps -o -name .venv -o -name node_modules -o -name results \) -print)
-    [ -z "$invalid" ] || fail "source input contains symlinks, private material or generated data: $relative"
-    case "$relative" in
-        */*) mkdir -p "$source/${relative%/*}" ;;
-    esac
-    if [ -d "$project/$relative" ]; then
-        mkdir -p "$source/$relative"
-        cp -R "$project/$relative/." "$source/$relative/"
-    else
-        cp "$project/$relative" "$source/$relative"
-    fi
-}
-
-[ -f "$project/flake.nix" ] || fail 'missing flake.nix'
-[ -f "$project/flake.lock" ] || fail 'missing flake.lock; use the reviewed project lock'
-[ -d "$project/nix" ] || fail 'missing nix/ definitions'
-[ -f "$project/nix/source-files" ] || fail 'missing nix/source-files allowlist'
-stage flake.nix
-stage flake.lock
-stage nix
-while IFS= read -r relative || [ -n "$relative" ]; do
-    case "$relative" in
-        ''|\#*) continue ;;
-        flake.nix|flake.lock|nix|nix/*) fail "input is already staged automatically: $relative" ;;
-    esac
-    stage "$relative"
-done < "$project/nix/source-files"
-
-if [ -n "$evaluation" ]; then
-    (cd "$source" && "$nix" --extra-experimental-features 'nix-command flakes' \
-        eval --no-update-lock-file "path:.#$evaluation" "$@")
-    exit 0
-fi
-
-# Use a relative flake reference so spaces and URI characters in the original
-# project path are not interpreted as part of a command-line flake URL.
-(cd "$source" && "$nix" --extra-experimental-features 'nix-command flakes' \
-    build --no-update-lock-file --out-link "$staging/environment" "path:.#$profile-environment")
-environment=$(CDPATH= cd -- "$staging/environment" && pwd -P)
-case "$environment" in
-    /*) ;;
-    *) fail 'PROJECT_NIX_ENVIRONMENT must be an absolute realized environment path' ;;
+        selected=$(cd "$stage" && nix --extra-experimental-features 'nix-command flakes' eval \
+            --offline --no-update-lock-file --raw 'path:.#dev-environment.outPath')
+        [ "$(readlink -f "$link")" = "$selected" ] || { echo 'Unexpected Linux environment' >&2; exit 2; }
+        if [ "$1" = --print-linux-environment ]; then
+            printf '%s\n' "$selected"
+            exit 0
+        fi
+        unset PYTHONPATH PYTHONHOME VIRTUAL_ENV ODIN_FUZZ ODIN_FUZZ_SCANNER ODIN_FUZZ_SCANNER_CACHE
+        unset PROJECT_NATIVE_PROFILE PROJECT_NATIVE_ENVIRONMENT
+        export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PROJECT_ROOT="$root"
+        export PROJECT_NIX_ENVIRONMENT="$selected" PATH="$selected/bin:$PATH"
+        export PYTHON="$selected/bin/python3" ODIN="$selected/bin/odin"
+        ODIN_ROOT=$(dirname "$(dirname "$(readlink -f "$ODIN")")")/share
+        export ODIN_ROOT
+        "$@" ;;
+    *) echo 'Unsupported host or profile. Use macOS arm64 (dev/fuzz) or Linux x86_64 (dev).' >&2; exit 2 ;;
 esac
-[ -x "$environment/bin/python3" ] || fail 'the realized environment must provide bin/python3'
-[ -f "$environment/share/project-environment.json" ] || fail 'the realized environment is missing share/project-environment.json'
-# Editable Python startup hooks run before the executor can replace stale markers.
-export PROJECT_ROOT="$project" PROJECT_NIX_ENVIRONMENT="$environment"
-# Publish the last-selected root only after this invocation owns its own root.
-# Nix refuses a dangling link. This generated entry is owned by this launcher;
-# removing the link never removes a closure or another invocation's private root.
-view="$roots/environment"
-[ "$profile" = dev ] || view="$roots/$profile-environment"
-if [ -L "$view" ] && [ ! -e "$view" ]; then
-    rm -- "$view"
-fi
-"$nix" --extra-experimental-features 'nix-command flakes' build \
-    --no-update-lock-file --out-link "$view" "$environment"
-rm -rf "$source"
-# A lightweight parent holds this invocation's root until its child has exited.
-# Preserve stdin explicitly: POSIX asynchronous commands otherwise read /dev/null.
-exec 3<&0
-: > "$staging/command-handoff"
-"$environment/bin/python3" -I "$project/tool/environment-exec.py" \
-    "$project" "$environment" "$nix" "$@" <&3 3<&- &
-child=$!
-printf '%s\n' "$child" > "$staging/command-pid"
-exec 3<&-
-set +e
-wait "$child"
-status=$?
-child=
-exit "$status"

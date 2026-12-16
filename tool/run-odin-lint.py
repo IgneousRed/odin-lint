@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetch/build a locked GitHub revision, then forward arguments and exit status."""
 
+import errno
 import hashlib
 import json
 import os
@@ -44,8 +45,8 @@ def main():
         raise ValueError("Odin is required; install the documented version or set ODIN to its executable")
     odin = str(Path(odin).resolve())
     compiler = subprocess.check_output([odin, "version"], text=True).strip()
-    if not re.search(r"(?:^|\s)version\s+[^\s:]+:9a69916(?:85)?$", compiler):
-        raise ValueError("Odin dev-2026-11a compiler 9a6991685 (or 9a69916) is required; found " + compiler)
+    if not re.search(r"(?:^|\s)version\s+[^\s:]+:709b1cf(?:51)?$", compiler):
+        raise ValueError("Odin dev-2026-12 compiler 709b1cf51 (or 709b1cf) is required; found " + compiler)
     compiler_hash = hashlib.sha256()
     with open(odin, "rb") as executable:
         for chunk in iter(lambda: executable.read(1024 * 1024), b""):
@@ -75,17 +76,39 @@ def main():
             # The lock names a 40-digit SHA-1 object even when the consumer
             # initializes its own repositories with SHA-256.
             git_environment["GIT_DEFAULT_HASH"] = "sha1"
-            subprocess.run(["git", "init", "--quiet", str(source)],
-                           check=True, stdout=sys.stderr, env=git_environment)
-            subprocess.run(["git", "-C", str(source), "fetch", "--quiet", "--depth=1", "--no-tags",
-                            "--", f"https://github.com/{repository}.git", revision],
-                           check=True, stdout=sys.stderr, env=git_environment)
-            subprocess.run(["git", "-C", str(source), "checkout", "--quiet", "--detach", "FETCH_HEAD"],
-                           check=True, stdout=sys.stderr, env=git_environment)
-            actual = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"],
-                                             text=True, env=git_environment).strip()
-            if actual != revision:
-                raise ValueError(f"fetched revision {actual} does not match {revision}")
+            # Retain a shallow object database, not mutable checkout files or
+            # compiler outputs. A build uses a new work tree and private index.
+            inputs = Path.home() / ".local/share/dev-pool/odin-lint/sources"
+            inputs.mkdir(mode=0o700, parents=True, exist_ok=True)
+            database = inputs / hashlib.sha256(f"{repository}@{revision}".encode()).hexdigest()
+
+            def git(directory, *args):
+                return subprocess.run(["git", "--git-dir", str(directory), *args],
+                                      check=True, stdout=subprocess.PIPE,
+                                      env=git_environment).stdout
+
+            if not database.exists():
+                with tempfile.TemporaryDirectory(dir=inputs) as stage:
+                    candidate = Path(stage) / "objects.git"
+                    subprocess.run(["git", "init", "--bare", "--quiet", str(candidate)],
+                                   check=True, stdout=sys.stderr, env=git_environment)
+                    git(candidate, "fetch", "--quiet", "--depth=1", "--no-tags", "--",
+                        f"https://github.com/{repository}.git", revision + ":refs/heads/pinned")
+                    if git(candidate, "rev-parse", "refs/heads/pinned").decode().strip() != revision:
+                        raise ValueError("fetched revision does not match the lock")
+                    try:
+                        candidate.rename(database)
+                    except OSError as error:
+                        if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                            raise
+            if database.is_symlink() or not database.is_dir():
+                raise ValueError("invalid retained source directory")
+            if git(database, "rev-parse", "refs/heads/pinned").decode().strip() != revision:
+                raise ValueError("retained revision does not match the lock")
+            git(database, "fsck", "--no-dangling", revision)
+            source.mkdir()
+            git_environment["GIT_INDEX_FILE"] = str(Path(temporary) / "index")
+            git(database, "--work-tree", str(source), "checkout", "--quiet", revision, "--", ".")
             built = Path(temporary) / binary.name
             subprocess.run([odin, "build", "src", *build_flags,
                             f"-define:ODIN_LINT_REVISION={revision}", f"-out:{built}"],

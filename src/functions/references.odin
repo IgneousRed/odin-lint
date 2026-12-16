@@ -190,10 +190,11 @@ visit_references :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor
 		if name == "" {
 			parts := strings.split_n(path, ":", 2)
 			name = filepath.base(parts[len(parts)-1])
-			if package_scope, _, loaded := import_scope(r, r.file, path); loaded {
-				for file, index in r.files {
-					if r.scopes[r.file_scopes[index]].parent == package_scope {name = file.file.pkg_name; break}
-				}
+			// Odin binds the spelling, not the target package declaration.
+			// Only a trailing dot component needs the resolved directory name.
+			if name == "." || name == ".." {
+				_, directory, _ := import_scope(r, r.file, path)
+				if directory != "" {name = filepath.base(directory)}
 			}
 		}
 		bind(r, r.scope, Symbol{name = name, file = r.file, scope = r.scope, import_path = path, conditional = r.conditional, available = r.availability})

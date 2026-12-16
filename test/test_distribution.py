@@ -20,7 +20,9 @@ PACKAGE_WORK = PROJECT / ".work" / "package"
 class DistributionTests(unittest.TestCase):
     def setUp(self):
         PACKAGE_WORK.mkdir(parents=True, exist_ok=True)
-        environment = mock.patch.dict(os.environ, {"ODIN_LINT_CACHE": "", "GIT_DEFAULT_HASH": "sha1"})
+        home = tempfile.TemporaryDirectory(dir=PACKAGE_WORK)
+        self.addCleanup(home.cleanup)
+        environment = mock.patch.dict(os.environ, {"HOME": home.name, "ODIN_LINT_CACHE": "", "GIT_DEFAULT_HASH": "sha1"})
         environment.start()
         self.addCleanup(environment.stop)
 
@@ -104,6 +106,13 @@ class DistributionTests(unittest.TestCase):
             self.assertNotIn("Building odin-lint", reused.stderr)
             self.assertFalse((second / ".work").exists())
             self.assertEqual((binaries[0].read_bytes(), binaries[0].stat().st_mtime_ns), original)
+            # Even cleaning all build outputs must not need a second download.
+            shutil.rmtree(cache)
+            rebuilt = subprocess.run([*command, "--version"], cwd=consumer, env=environment,
+                                     capture_output=True, text=True)
+            self.assertEqual(rebuilt.returncode, 0, rebuilt.stderr)
+            self.assertIn("Building odin-lint", rebuilt.stderr)
+            self.assertEqual(rebuilt.stdout, built.stdout)
             subprocess.run([os.environ.get("ODIN", "odin"), "check", "src", *ODIN_FLAGS,
                             "-vet", "-vet-tabs", "-vet-using-param", "-vet-nil-deref",
                             "-vet-uninitialized", "-vet-atomic-access", "-strict-style",
@@ -147,7 +156,7 @@ class DistributionTests(unittest.TestCase):
             compiler.write_text("#!/usr/bin/env python3\n" + '''import sys
 from pathlib import Path
 if sys.argv[1] == "version":
-    print("odin version dev-2026-11:9a6991685")
+    print("odin version dev-2026-12:709b1cf51")
 else:
     assert Path("src/main.odin").read_text() == "pinned source"
     out = Path(next(a[5:] for a in sys.argv if a.startswith("-out:")))
@@ -193,7 +202,7 @@ else:
             compiler.write_text("#!/usr/bin/env python3\n" + '''import json,os,sys,time
 from pathlib import Path
 if sys.argv[1] == "version":
-    print("odin version dev-2026-11:9a6991685")
+    print("odin version dev-2026-12:709b1cf51")
 else:
     ready = Path(os.environ["TEST_READY"])
     (ready / str(os.getpid())).write_text(json.dumps(sys.argv[1:]))
@@ -251,7 +260,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
             lock.write_text(json.dumps({"repository": "owner/repo", "revision": "0" * 40}), encoding="utf-8")
             with mock.patch.object(sys, "argv", ["runner", str(lock)]), \
                  mock.patch("shutil.which", return_value=str(compiler)), \
-                 mock.patch("subprocess.check_output", return_value="odin version dev-2026-11:9a6991685"), \
+                 mock.patch("subprocess.check_output", return_value="odin version dev-2026-12:709b1cf51"), \
                  mock.patch.object(Path, "is_file", return_value=True), \
                  mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as execute:
                 def selected():
@@ -314,16 +323,16 @@ elif "rev-parse" in sys.argv: print("0" * 40)
             root = Path(temporary)
             lock = root / "odin-lint.lock.json"
             lock.write_text(json.dumps({"repository": "owner/repo", "revision": "0" * 40}), encoding="utf-8")
-            for version in ("odin version dev-2026-10:123456789", "odin version dev-2026-11:9a69916850",
-                            "/tools/9a6991685/odin version dev-2026-10:123456789",
-                            "/tools/9a69916/odin version dev-2026-10:123456789",
-                            "odin version dev-2026-11:a9a69916", "odin version dev-2026-11:9a69916f"):
+            for version in ("odin version dev-2026-10:123456789", "odin version dev-2026-12:709b1cf510",
+                            "/tools/709b1cf51/odin version dev-2026-10:123456789",
+                            "/tools/709b1cf/odin version dev-2026-10:123456789",
+                            "odin version dev-2026-12:a709b1cf", "odin version dev-2026-12:709b1cff"):
                 with self.subTest(version=version), \
                      mock.patch.object(sys, "argv", ["run-odin-lint.py", str(lock)]), \
                      mock.patch("shutil.which", return_value=sys.executable), \
                      mock.patch("subprocess.check_output", return_value=version), \
                      mock.patch("subprocess.run") as execute:
-                    with self.assertRaisesRegex(ValueError, "compiler 9a6991685"):
+                    with self.assertRaisesRegex(ValueError, "compiler 709b1cf51"):
                         runner["main"]()
                     execute.assert_not_called()
                     self.assertFalse((root / ".work").exists())
@@ -334,11 +343,11 @@ elif "rev-parse" in sys.argv: print("0" * 40)
             root = Path(temporary)
             lock = root / "odin-lint.lock.json"
             lock.write_text(json.dumps({"repository": "owner/repo", "revision": "0" * 40}), encoding="utf-8")
-            for revision in ("9a6991685", "9a69916"):
+            for revision in ("709b1cf51", "709b1cf"):
                 with self.subTest(revision=revision), \
                      mock.patch.object(sys, "argv", ["run-odin-lint.py", str(lock), "--version"]), \
                      mock.patch("shutil.which", return_value=sys.executable), \
-                     mock.patch("subprocess.check_output", return_value="odin version dev-2026-11:" + revision), \
+                     mock.patch("subprocess.check_output", return_value="odin version dev-2026-12:" + revision), \
                      mock.patch.object(Path, "is_file", return_value=True), \
                      mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as execute:
                     self.assertEqual(runner["main"](), 0)
@@ -354,7 +363,7 @@ elif "rev-parse" in sys.argv: print("0" * 40)
                 with self.subTest(status=status), \
                      mock.patch.object(sys, "argv", ["run-odin-lint.py", str(lock)]), \
                      mock.patch("shutil.which", return_value=sys.executable), \
-                     mock.patch("subprocess.check_output", return_value="odin version dev-2026-11:9a69916"), \
+                     mock.patch("subprocess.check_output", return_value="odin version dev-2026-12:709b1cf"), \
                      mock.patch.object(Path, "is_file", return_value=True), \
                      mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], status)), \
                      mock.patch("sys.stderr") as error:
