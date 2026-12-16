@@ -11,64 +11,61 @@ lookups without known forbidden effects; state and views remain definitions-only
 
 ## Build and use
 
-Requires Odin **dev-2026-11a**, compiler commit `9a6991685` (some distributions
-print the shortened `9a69916`). Locally validated on macOS arm64. Verification
+Requires Odin **dev-2026-12**, compiler commit `709b1cf51` (some distributions
+print the shortened `709b1cf`). Locally validated on macOS arm64. Verification
 runs locally; this repository has no GitHub Actions workflows. Validate other
 hosts with their actual compiler and project configuration.
 
-Install **Nix once** before using this checkout or a source archive. On macOS,
-install Xcode Command Line Tools as well; the locked Apple Silicon tools require
-macOS 26 or later. Fuzzing requires macOS arm64 and
-`/usr/bin/sandbox-exec`. The flake also exposes the local compiler/test tools on
-Linux x86_64. The required macOS fuzz gate remains separate on that host.
+### Apple Silicon
 
-`flake.lock` pins the shared [nix-deps](https://github.com/IgneousRed/nix-deps)
-toolchain and follows its exact nixpkgs input. On Apple Silicon macOS it supplies
-the exact Odin source with LLVM 23.1.6 and rebuilt Python 3.15.2. Linux keeps
-the shared LLVM 22 boundary and catalog Python 3.15; native Linux verification
-remains TODO. Nix supplies Make, Git, Python and matching LLVM tools. The macOS
-Git package uses the shared catalog's binary-cached build, preserving its
-upstream features without requiring a separate Rust/LLVM bootstrap.
-The reviewed platform recipes live upstream rather than in duplicate local
-copies; consumers must not override the shared nixpkgs input to claim reuse.
-There is no dependency on a Homebrew installation or a sibling checkout. The first
-command realizes the locked environment; later commands reuse the Nix store:
+Install Apple Command Line Tools with the macOS 27.2 SDK and Homebrew
+`python@3.15` (3.15.3 under `/opt/homebrew`). Use Apple Git, Make and the
+Apple linker. Install Homebrew `llvm` (23.1.7 revision 1), `lld` (23.1.7)
+and their Z3 dependency (5.5.0). Verify those versions before setup.
+From the project root, including a source archive:
 
 ```sh
-./tool/dev make build
-.work/build/odin-lint --help
-.work/build/odin-lint --version
-./tool/dev make check
-.work/build/odin-lint --root . src
+./tool/odin-path
+./tool/dev make check test-cli lint ODIN_FLAGS=-thread-count:1
 ```
 
-The ordinary environment excludes fuzzer tooling. `make fuzz` completes its
-compiler/self-lint prerequisite, then selects the optional macOS environment
-through `tool/dev --profile fuzz`. Direct exploration requires that profile;
-compiler-only preparation remains available in the ordinary environment. See
-[fuzzing](doc/fuzzing.md) for the source pin and required gate.
+Setup downloads only a missing [Odin source archive](https://codeload.github.com/odin-lang/Odin/tar.gz/709b1cf510c95f4890976aae2f57e06e2efde230),
+builds a missing compiler, and verifies both the archive and the resulting tree.
+It retains both under `~/.local/share/dev-pool/odin/`. To verify or rebuild
+from retained sources without a download use `./tool/odin-path --offline`.
+`./tool/dev` does this automatically. No other checkout or credentials are needed.
 
-For use in another project, follow [project integration](doc/integration.md).
-Nix consumers package an exact source revision and run the native `odin-lint`
-command after their compiler gates. The standalone runner and JSON lock remain
-available for existing integrations. No installed agent skill, Python packages,
-or language server is needed by the native executable.
-
-`tool/dev` works from a checkout or exported source archive. It stages only
-the tracked setup inputs listed in `nix/source-files` and the Nix definitions,
-runs in the original project directory, and holds the selected environment while
-the command runs. `.local/nix/environment` retains the most recently selected
-development environment across scratch cleanup. Generated outputs, old results
-and caches are excluded from Nix source snapshots and are left in place.
-
-For evaluation without realizing tools, use the same declared-input stage:
+To capture the development executable's stable path:
 
 ```sh
-./tool/dev --eval packages.aarch64-darwin.dev-environment.drvPath --raw --option allow-import-from-derivation false
+lint_bin=$(./tool/dev make -s build ODIN_FLAGS=-thread-count:1) &&
+  "$lint_bin" --version
 ```
 
-Use this entrypoint for project evaluation so ignored local data stays outside
-the Nix source snapshot.
+Check `./tool/dev odin report` for `dev-2026-12:709b1cf` and LLVM 23.1.7.
+The prebuilt upstream compiler and Homebrew Odin use different backends.
+The instrumented macOS [fuzz gate](doc/fuzzing.md)
+has separate prerequisites and requires `/usr/bin/sandbox-exec`. The complete
+suite also checks the optional consumer Nix recipe with `nix-instantiate`
+from Nix, without fetching a catalog or building a package for that test.
+
+### Linux x86_64
+
+Install Nix with the `nix-command` and `flakes` features available. The Linux
+compatibility environment uses a direct, locked NixOS 26.11 catalog for
+Odin at the same revision with LLVM 22.1.8 and Raylib 6.2. Run
+`./tool/dev make check ODIN_FLAGS=-thread-count:1` to realize and check it.
+The first invocation retains the compiler environment and catalog under a
+versioned `.local/nix/` link. Subsequent invocations validate the selection
+offline without fetching. The flake also exposes `nix develop` and a Linux package. Native Linux
+execution is unverified. Obtain required instrumented coverage on macOS.
+
+### Using the linter
+
+For another project, follow [project integration](doc/integration.md).
+The standalone runner fetches an exact public commit. Existing Nix consumers
+can still use the independent package recipe with their compatible compiler.
+The built linter runs without Python, Git or a package manager.
 
 Every active lint rule always runs: source-role boundaries, local code policies,
 visibility narrowing, alias section organization, declaration ordering,
@@ -102,8 +99,8 @@ remain uncertainty rather than silently selecting one platform.
 Paths other than `--source-root` are relative to the current working directory:
 
 ```sh
-.work/build/odin-lint --root ../example ../example/src
-.work/build/odin-lint --root ../example --source-root app/src/main/odin \
+"$lint_bin" --root ../example ../example/src
+"$lint_bin" --root ../example --source-root app/src/main/odin \
   --collection ui=../ui-library ../example/app/src/main/odin
 ```
 
@@ -148,41 +145,38 @@ analysis limits.
 
 ## Verification
 
-Run verification through `tool/dev` to select the locked tools. Python tooling
-uses the standard library. Generated artifacts stay in ignored `.work/`.
+Run the commands below through `tool/dev`. Python tooling uses the standard library.
 
-After editing code here, run `./tool/dev make lint` before completing the change. It runs
-applicable Odin compiler checks before freshly-built self-lint of `src` and
-`test`; setup or analysis failure is not a pass. This repository tests the
-implementation being developed. GitHub-pinned copies are for consuming projects,
-and the distribution runner has independent regression tests in the full suite.
+Select checks by impact. Inspect documentation and comment changes. Reuse
+results when the relevant inputs and environment still match, including across
+commits and integration. Expand coverage for shared changes or uncertain impact.
 
-```sh
-./tool/dev make check   # Type checks, vet, strict style, warnings as errors
-./tool/dev make lint    # Debug build, compiler checks, self-lint of source and Odin tests
-./tool/dev make test    # Full Odin/CLI suite, including the isolated consumer bootstrap
-./tool/dev make verify # Full compiler, self-lint and correctness suite
-./tool/dev make precommit # Dependency update check, full verification and macOS fuzzing
-```
+| Affected area | Checks through `./tool/dev make` |
+| --- | --- |
+| Odin source or tests | `lint-src` or `lint-test` runs the corresponding compiler checks and fresh self-lint. Use `lint` for both trees or cross-tree effects. Compiler-only targets are `check-src`, `check-test` and `check`. |
+| Analyzer behavior | Run relevant regressions. `test-odin` runs the Odin tests and `test-cli` runs `test/test_cli.py`. |
+| Runner, cache or consumer bootstrap | `test-distribution` exercises the standalone installation and CLI contract. |
+| Parser recovery, memory safety, malformed inputs or campaign changes | Run the instrumented macOS [fuzz gate](doc/fuzzing.md) when affected. |
+| Release | `release-check` runs the online dependency check, full `verify` and instrumented `fuzz`. The previous `precommit` name remains an alias for this full release gate. |
 
-Before **every commit**, run `./tool/check-deps` (also the first step of
-`precommit`). It reports newer dependency versions without changing any lock.
-Current versions come from the Nix definitions and lock. A failed network check
-is a failed check. Review upgrades explicitly; an available update alone does
-not change the selected toolchain.
+`make test` runs the Odin and Python suites, including distribution, package and
+launcher checks. `make verify` combines `lint` and `test`. Self-lint uses the
+working implementation after compiler checks. Setup or analysis failure is
+incomplete verification.
 
-The shared checker reads the pinned flake inputs and reports available upstream
-revisions without editing locks. See [dependency checks](doc/dependency-check.md).
-Fuzzer payload upgrades remain explicit source-pin changes. Both shared maintenance
-commands are supplied by the selected `nix-deps` environment, not copied scripts.
+Run [online dependency checks](doc/dependency-check.md) only for pin or recipe
+changes, requested dependency maintenance and releases. Keep affected pin and
+compatibility checks independent of update availability.
 
-Focused tests after a debug build:
+For example, check the launcher, package recipe or a single Odin regression
+independently. CLI regressions need a fresh debug build.
 
 ```sh
-./tool/dev odin test test -debug -thread-count:2 -define:ODIN_TEST_THREADS=1 \
-  -define:ODIN_TEST_RANDOM_SEED=1 -define:ODIN_TEST_NAMES=test.section_policies \
-  -out:.work/build/odin-lint-tests
-./tool/dev python3 -m unittest discover -s test -p 'test_cli.py' -k compiler
+./tool/dev python3 test/test_dev.py
+./tool/dev python3 test/test_nix_package.py
+./tool/dev make test-odin ODIN_FLAGS='-thread-count:1 -define:ODIN_TEST_NAMES=test.section_policies'
+./tool/dev make build ODIN_FLAGS=-thread-count:1
+./tool/dev env ODIN_FLAGS=-thread-count:1 python3 -m unittest discover -s test -p 'test_cli.py' -k compiler
 ```
 
 Compiler checks use maximal compatible vetting on first-party packages:
@@ -207,7 +201,7 @@ invocation for compiler checks, package realization, fuzz targets and standalone
 runner builds without changing their defaults or locked compiler paths.
 
 See [fuzzing](doc/fuzzing.md) for LLVM setup, isolated input projects, persistent
-corpus storage and the required precommit fuzz gate.
+corpus storage and the instrumented release gate.
 
 ## Project documentation
 
@@ -220,7 +214,8 @@ corpus storage and the required precommit fuzz gate.
 
 ## License and maintenance
 
-Released under the [Zero-Clause BSD license](LICENSE). You may use, copy, modify,
+The native launcher and publication checker carry their [MIT notice](tool/LICENSE.native).
+The linter is released under the [Zero-Clause BSD license](LICENSE). You may use, copy, modify,
 and distribute it for any purpose, with or without a fee. The software is provided
 as is, without warranty.
 
@@ -235,16 +230,17 @@ pins and fixed source hashes with Nix, or the standalone runner, to build the ch
 
 ## Local storage
 
-Generated binaries and debug bundles live under `.work/build/`; temporary package
+Native development builds and debug bundles use
+`~/.local/share/dev-pool/odin-lint/checkout-<SHA-256 of absolute checkout path>/`.
+Linux development builds use `.work/build/`. Temporary package
 and independent-distribution staging belongs under `.work/package/`. These are
 reproducible outputs, not retained release archives. The standalone consumer
 runner keeps its documented `.work/odin-lint/` cache contract.
 
 The public checkout and source export need no private or local records. Reserved
 `.private/`, `.local/` and `.work/` directories are excluded from publication.
-Persistent dependency sources/Nix views belong under `.local/vendor/` when needed; their
-pinned fetch/checksum/license/patch definitions remain public. Do not create an
-empty cache or change the legacy runner cache contract just to add this folder.
+The shared compiler lives under `~/.local/share/dev-pool/odin/`. Keep the
+verified tree read-only.
 Only minimal synthetic/anonymized test inputs may be retained; consumer source,
 identifying paths and business data do not belong in this project. See
 [publishing](doc/publishing.md) for the outgoing-history and publication audit.

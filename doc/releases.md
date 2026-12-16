@@ -1,5 +1,27 @@
 # Release notes
 
+## 0.9.0 — 2026-12-16
+
+Apple Silicon development now uses a project-owned launcher, the hash-verified
+Odin dev-2026-12 source built with Homebrew LLVM 23.1.7 and the Apple linker.
+The runner and consumer package require compiler revision `709b1cf` or
+`709b1cf51`. Upgrade the source, compiler and runner or recipe together.
+Metadata parsing now uses the compiler library’s error result and its corrected
+octal escape handling. Unaliased imports use the directory name as written,
+including symlink names. This can restore diagnostics for references the previous
+resolver missed; architecture checks still use the canonical target.
+
+The Linux x86_64 compatibility environment pins its public catalog directly
+and retains LLVM 22.1.8. Setup, verification and publication no longer require
+a separate shared tooling repository. Instrumentation uses the standalone
+odin-fuzz 0.8.0 CLI. See [setup](../README.md#build-and-use)
+for changed prerequisites and [fuzzing](fuzzing.md) for the instrumented profile.
+
+The standalone runner now preserves pinned sources for offline rebuilds after
+cleaning binaries. Its executable key format, the CLI and all 27 rules are unchanged.
+Local checks can run by impact. Release validation still includes distribution
+checks and instrumented macOS coverage.
+
 ## 0.8.2 — 2026-12-12
 
 Fixes false `ARCH008` findings for POSIX directory names containing a literal
@@ -14,11 +36,11 @@ and all 27 rule policies are unchanged.
 The standalone runner can fetch its pinned commit when Git defaults to SHA-256
 repositories. The shared launcher now keeps active and retained environment
 roots under `.local/nix` across scratch cleanup. The maintenance commands use
-`nix-deps` 0.2.3. Odin dev-2026-11a and the native package recipe are unchanged.
+the former shared toolchain 0.2.3. Odin dev-2026-11a and the native package recipe are unchanged.
 
 ## 0.8.1 — 2026-12-08
 
-Updates the exact shared dependency pins to `nix-deps` 0.2.1 and the optional
+Updates the exact shared dependency pins to the former shared toolchain 0.2.1 and the optional
 `odin-fuzz` 0.7.1. Launcher bytes, lint implementation, all 27 rules and CLI
 contracts are unchanged. This light rollout runs dependency availability and
 staged/revision publication checks only; full self-analysis, correctness,
@@ -26,7 +48,7 @@ fuzzing and compiled bootstrap verification are intentionally omitted.
 
 ## 0.8.0 — 2026-12-08
 
-Adopts `nix-deps` 0.2.0 and `odin-fuzz` 0.7.0. Shared publication and dependency
+Adopts the former shared toolchain 0.2.0 and `odin-fuzz` 0.7.0. Shared publication and dependency
 checks replace copied maintenance implementations; the fuzzer package recipe is
 imported from its exact public source rather than copied into this project.
 
@@ -47,7 +69,7 @@ compiler-backed regressions. All 27 rules and intended lint policy remain intact
 
 ## 0.7.8 — 2026-11-29
 
-Consumes the exact published `nix-deps` 0.1.1 shared toolchain instead of keeping
+Adopts version 0.1.1 of the former shared toolchain instead of keeping
 duplicate platform recipes. The catalog follows that input, preserving the
 reviewed Odin compiler, SDK and platform compatibility boundaries. Updates the
 optional fuzzer to odin-fuzz 0.6.0 with its canonical unpatched package recipe.

@@ -1,0 +1,89 @@
+#!/opt/homebrew/opt/python@3.15/bin/python3 -ISB
+"""Apple Silicon compiler tools. Setup alone may download; run never falls back."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+PROFILES = ('odin', 'tools')
+CLT = Path('/Library/Developer/CommandLineTools')
+SDK = CLT / 'SDKs/MacOSX27.2.sdk'
+PYTHON_BIN = Path('/opt/homebrew/opt/python@3.15/bin')
+SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
+
+
+def compiler_root(offline):
+    command = [Path(__file__).with_name('odin-path')]
+    if offline:
+        command.append('--offline')
+    return Path(subprocess.check_output(command, text=True).strip()).parent
+
+
+def environment(profile, compiler, project):
+    keep = ('HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM')
+    if profile == 'tools':
+        keep += ('GH_TOKEN', 'GITHUB_TOKEN', 'GIT_INDEX_FILE')
+    env = {key: os.environ[key] for key in keep if key in os.environ}
+    env.update(PROJECT_ROOT=str(project), PROJECT_NATIVE_PROFILE=profile,
+               DEVELOPER_DIR=str(CLT), SDKROOT=str(SDK), PYTHONNOUSERSITE='1',
+               PYTHONDONTWRITEBYTECODE='1', PATH=f'{PYTHON_BIN}:{SYSTEM_PATH}')
+    if profile == 'tools':
+        # Use Apple Git directly, without the system shim's xcrun cache writes.
+        env['PATH'] = f'{PYTHON_BIN}:{CLT}/usr/bin:{SYSTEM_PATH}'
+    else:
+        directory = 'checkout-' + hashlib.sha256(os.fsencode(project)).hexdigest()
+        binary = Path(env['HOME']) / '.local/share/dev-pool/odin-lint' / directory / 'odin-lint'
+        env['ODIN_LINT_NATIVE_BINARY'] = str(binary)
+        env.update(PROJECT_NATIVE_ENVIRONMENT=str(compiler), PATH=f'{compiler}:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:{env["PATH"]}',
+                   ODIN_ROOT=str(compiler), ODIN=str(compiler / 'odin'))
+    return env
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest='action', required=True)
+    for action in ('setup', 'verify', 'run'):
+        sub = actions.add_parser(action)
+        sub.add_argument('profile', choices=PROFILES)
+        if action == 'setup':
+            sub.add_argument('--offline', action='store_true')
+        if action == 'run':
+            sub.add_argument('command', nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.action == 'run' and not args.command:
+        parser.error('run requires an explicit command')
+    if sys.platform != 'darwin' or os.uname().machine != 'arm64':
+        parser.error('requires native arm64 macOS')
+    if sys.version_info[:3] != (3, 15, 3) or not SDK.is_dir():
+        parser.error('requires Homebrew Python 3.15.3 and CLT macOS SDK 27.2')
+    home = Path(os.environ.get('HOME', ''))
+    if not home.is_absolute() or not home.is_dir() or ':' in str(home):
+        parser.error('requires an absolute HOME directory without a PATH separator')
+    compiler = None
+    if args.profile == 'odin':
+        compiler = compiler_root(args.action != 'setup' or args.offline)
+    if args.action != 'run':
+        print(compiler or f'Python {sys.version.split()[0]}, SDK {SDK}')
+        return
+    project = Path(__file__).resolve().parents[1]
+    env = environment(args.profile, compiler, project)
+    os.chdir(project)
+    for name in ('SIGINT', 'SIGQUIT', 'SIGHUP', 'SIGTERM', 'SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    try:
+        os.execvpe(args.command[0], args.command, env)
+    except (FileNotFoundError, PermissionError) as error:
+        print(f'native: {error}', file=sys.stderr)
+        raise SystemExit(127 if isinstance(error, FileNotFoundError) else 126)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f'native: {error}', file=sys.stderr)
+        raise SystemExit(2)

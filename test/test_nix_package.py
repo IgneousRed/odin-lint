@@ -3,7 +3,7 @@
 import json
 import os
 from pathlib import Path
-import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +15,7 @@ STUB = '''import json,os,sys
 with open(os.environ["PACKAGE_EVENTS"], "a") as output:
     output.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1] == "version":
-    print(os.environ.get("PACKAGE_VERSION", "odin version dev-2026-11a:9a6991685"))
+    print(os.environ.get("PACKAGE_VERSION", "odin version dev-2026-12:709b1cf51"))
 elif sys.argv[1] == "check" and os.environ.get("PACKAGE_FAIL_CHECK"):
     raise SystemExit(12)
 '''
@@ -26,17 +26,20 @@ CHECK_FLAGS = {"-vet", "-vet-tabs", "-vet-using-param", "-vet-nil-deref",
 class CanonicalPackageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        host = (sys.platform, platform.machine().lower())
-        systems = {("darwin", "arm64"): "aarch64-darwin", ("darwin", "aarch64"): "aarch64-darwin",
-                   ("linux", "x86_64"): "x86_64-linux"}
-        if host not in systems:
-            raise unittest.SkipTest("No advertised Nix package for this host")
-        cls.build_phase = subprocess.check_output(
-            [str(ROOT / "tool/dev"), "--eval", "packages." + systems[host] + ".default.buildPhase",
-             "--raw", "--offline", "--option", "allow-import-from-derivation", "false"],
-            cwd=ROOT, text=True)
+        # Evaluate only this public recipe. No catalog, store build or flake is needed.
+        evaluator = shutil.which("nix-instantiate") or "/nix/var/nix/profiles/default/bin/nix-instantiate"
+        expression = """(import ./nix/package.nix {
+          lib.assertMsg = condition: message: condition;
+          stdenv.mkDerivation = attrs: attrs;
+          odin = null; src = ./.; version = "test";
+          revision = "0000000000000000000000000000000000000000";
+        }).buildPhase"""
+        cls.build_phase = json.loads(subprocess.check_output(
+            [evaluator, "--eval", "--strict", "--json", "--expr", expression],
+            cwd=ROOT, text=True))
 
     def phase(self, cores, version=None, fail_check=False):
+        (ROOT / ".work").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / ".work") as temporary:
             root = Path(temporary)
             compiler = root / "odin"

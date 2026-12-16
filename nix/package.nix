@@ -42,8 +42,8 @@ stdenv.mkDerivation {
       exit 1
     fi
     case "$(odin version)" in
-      *:9a6991685|*:9a69916) ;;
-      *) echo "odin-lint requires Odin compiler 9a6991685/9a69916" >&2; exit 1 ;;
+      *:709b1cf51|*:709b1cf) ;;
+      *) echo "odin-lint requires Odin compiler 709b1cf51/709b1cf" >&2; exit 1 ;;
     esac
     (
       set -x

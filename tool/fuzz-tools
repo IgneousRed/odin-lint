@@ -1,0 +1,109 @@
+"""Provision the optional public CLI. Only explicit setup may download."""
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def pin():
+    lock = json.loads(Path(__file__).with_name("odin-fuzz.lock.json").read_text())
+    if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", lock["version"])
+            or not re.fullmatch("[0-9a-f]{40}", lock["revision"])
+            or not re.fullmatch("[0-9a-f]{64}", lock["sha256"])):
+        raise ValueError("invalid odin-fuzz pin")
+    return lock
+
+
+def digest(path):
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("expected a regular file")
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def package(setup=False, offline=True):
+    lock = pin()
+    name = "odin-fuzz-" + lock["revision"]
+    pool = Path.home() / ".local/share/dev-pool/odin-fuzz"
+    base = pool / "archives" / lock["sha256"]
+    archive = base / (name + ".tar.gz")
+    root = base / name
+    if setup:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not offline and setup and not os.path.lexists(archive):
+        with tempfile.TemporaryDirectory(dir=base) as temp:
+            download = Path(temp) / "source"
+            subprocess.run(["/usr/bin/curl", "-qfsSL", "--proto", "=https", "--max-time", "120",
+                            "--max-filesize", "16777216", "-o", download,
+                            "https://codeload.github.com/IgneousRed/odin-fuzz/tar.gz/" + lock["revision"]],
+                           check=True)
+            if digest(download) != lock["sha256"]:
+                raise ValueError("unexpected odin-fuzz download")
+            try:
+                os.link(download, archive)
+            except FileExistsError:
+                pass
+    if digest(archive) != lock["sha256"]:
+        raise ValueError("invalid odin-fuzz archive")
+    with tarfile.open(archive) as source:
+        if setup and not os.path.lexists(root):
+            with tempfile.TemporaryDirectory(dir=base) as temp:
+                source.extractall(temp, filter="data")
+                try:
+                    (Path(temp) / name).rename(root)
+                except OSError as error:
+                    if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                        raise
+        # Check every file and reject extra modules, not just a marker or the entry point.
+        expected = {}
+        for member in source:
+            if member.isdir():
+                continue
+            if not member.isfile() or not member.name.startswith(name + "/"):
+                raise ValueError("unexpected odin-fuzz archive member")
+            with source.extractfile(member) as stream:
+                expected[member.name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("missing odin-fuzz installation")
+    actual = {}
+    for folder, directories, files in os.walk(root, onerror=raise_error):
+        for directory in directories:
+            if (Path(folder) / directory).is_symlink():
+                raise ValueError("linked odin-fuzz directory")
+        for file in files:
+            path = Path(folder) / file
+            actual[path.relative_to(base).as_posix()] = digest(path)
+    if actual != expected or not (root / "odin-fuzz").is_file():
+        raise ValueError("odin-fuzz installation differs from pinned archive")
+    return {"ODIN_FUZZ": str(root / "odin-fuzz"),
+            "ODIN_FUZZ_SCANNER_CACHE": str(pool / "scanner" / lock["revision"]),
+            "ODIN_FUZZ_LLVM_BIN": "/opt/homebrew/opt/llvm/bin",
+            "ODIN_FUZZ_LLD_BIN": "/opt/homebrew/opt/lld/bin"}
+
+
+def raise_error(error):
+    raise error
+
+
+def main(args):
+    if args in (["setup"], ["setup", "--offline"]):
+        package(setup=True, offline="--offline" in args)
+        return 0
+    environment = os.environ | package()
+    if args[0] == "odin-fuzz":
+        args = [sys.executable, "-SB", environment["ODIN_FUZZ"], *args[1:]]
+    os.execvpe(args[0], args, environment)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Fuzz tools unavailable: {error}. Run ./tool/dev --profile fuzz setup.")

@@ -1,21 +1,37 @@
 # Project integration
 
-## Locked Nix integration
+## Native Darwin development
 
-Install Nix once and use the consuming project's `tool/dev` entrypoint. Keep
-the project's existing compiler checks, entry points, collections, defines and
-targets. After those gates pass, invoke the packaged native command:
+The [Apple Silicon commands](../README.md#apple-silicon) build working sources.
+`./tool/dev` selects the pinned compiler via `./tool/native run odin`.
+The [compiler setup](../tool/odin-path) verifies the pinned source archive,
+compiler and libraries. On Apple Silicon use Homebrew LLVM and LLD 23.1.7,
+not the prebuilt upstream compiler with a different LLVM backend. The developer
+build uses the Apple linker and macOS 27.2 SDK. A local build is
+specific to the checkout and host. Serialize builds in one checkout. The Git
+revision stamp does not identify uncommitted edits.
 
-```sh
-./tool/dev odin-lint --root . src
-```
+These project-owned tools include the [MIT notice](../tool/LICENSE.native).
+Check the regular files, executable modes and hashes offline with
+`./tool/dev python3 test/test_dev.py`.
+
+| File | SHA-256 |
+| --- | --- |
+| `tool/native` | `0beced95366b9b39cee3ee0e56c2430d25846709cf9aad6230d3b2d07cbf9af4` |
+| `tool/odin-path` | `6514078c869df3d65d81a6b32422d0859c2a342d733026c0130f6ce7bd56ea78` |
+| `tool/check-publication` | `86b6ec6b2e96c04f4c91c64c580fd18118236f961737b3ecf0a25352ba861eb2` |
+
+## Optional Nix integration
+
+For a new integration, see [standalone runner](#standalone-runner-compatibility).
+Existing Nix projects supply their own locked compiler. Keep the actual target,
+entry point, collections and defines in the consumer's compiler gates.
 
 The canonical recipe is [nix/package.nix](../nix/package.nix). Copy it unchanged
 into the consuming project's Nix definitions as `odin-lint-package.nix`, then
-call it with an explicit locked payload and the shared compiler. The recipe may
-be newer than the payload: an older published source pin need not contain Nix
-files. For example, use this declaration for 0.8.0, replacing the revision and
-hash placeholders with the full commit and source NAR hash from the verified
+call it with an explicit locked payload and compiler. The recipe must match
+the source and compiler. For example, use this declaration for 0.9.0, replacing
+the revision and hash placeholders with the full commit and source NAR hash from the verified
 published payload or release handoff:
 
 ```nix
@@ -24,7 +40,7 @@ published payload or release handoff:
 let
   owner = "IgneousRed";
   repo = "odin-lint";
-  version = "0.8.0";
+  version = "0.9.0";
   rev = "FULL_40_CHARACTER_COMMIT_SHA";
   hash = "sha256-BASE64_SOURCE_NAR_HASH";
 in {
@@ -57,16 +73,9 @@ a check-thread limit is required; the setting must cover the initial package
 realization, not only a later command. All vet/style/unused checks remain active.
 All other compiler and build flags remain unchanged.
 
-Keep the existing payload pin during a setup migration. An explicit upgrade
+An explicit upgrade
 changes the source revision, fixed hash and version together after review and
-affected verification. Derive update metadata directly from `lintSource.rev`.
-For updates published on `main`, use `kind = "github-revision"`,
-`repository = "IgneousRed/odin-lint"` and `ref = "main"`. Use
-`kind = "github-release"` when intentionally following release tags instead.
-Fixed release tags do not move with later `main` commits; neither check changes
-the installed exact pin automatically. Do not maintain a second version list.
-Run the read-only `tool/check-deps` before
-every commit and report updates without changing locks automatically.
+affected verification. Fixed tags do not move when a later release is published.
 
 Within odin-lint itself, `./tool/dev make lint` builds and checks the working
 checkout. A released package is never substituted for self-lint.
@@ -77,7 +86,7 @@ The checked-in runner and JSON lock remain supported for existing integrations
 and independent distribution testing. The runner
 fetches an exact GitHub commit, builds a standalone executable, and forwards all
 linter arguments and its exit status. It requires Python 3, Git, and Odin
-dev-2026-11a (compiler `9a6991685`, sometimes printed as `9a69916`). It uses only
+dev-2026-12 (compiler `709b1cf51`, sometimes printed as `709b1cf`). It uses only
 Python's standard library. Select Odin with the `ODIN` environment variable when
 it is not on `PATH`. The runner validates the documented compiler identity before
 using a cache or fetching source. A different compiler fails setup even if it
@@ -86,8 +95,7 @@ could build the code.
 No linter checkout elsewhere on the machine, local agent skill, or consuming
 project modification outside the integration files is required. The published
 GitHub repository is [IgneousRed/odin-lint](https://github.com/IgneousRed/odin-lint).
-Public copies require no GitHub credentials. Private forks require authenticated
-Git access.
+No GitHub credentials are needed.
 
 ### Install into a project
 
@@ -154,10 +162,6 @@ remains available after installation.
 Review and commit `tool/run-odin-lint.py` and `odin-lint.lock.json`. Add `.work/`
 to the project's `.gitignore`. Keep the lock file in the project root: cache
 files default to `.work/odin-lint/` next to it, outside the linter's source graph.
-
-For a private fork, obtain the same pinned files with an authenticated GitHub
-client before the staged installation. The runner's subsequent HTTPS Git fetch
-uses your configured Git credentials. Never put credentials in the lock file.
 
 ## Run compiler checks, then lint
 
@@ -238,15 +242,21 @@ ODIN_LINT_THREAD_COUNT=1 python3 tool/run-odin-lint.py odin-lint.lock.json --ver
 The effective thread flag is included in the cache key. Unset and explicit `2`
 retain the original cache identity; a different count cannot reuse that binary.
 Later runs need no network while that cache exists, but still need Odin to identify
-the compiler. Downloaded source is removed after building. Deleting
-the selected cache forces a rebuild. Do not cache an executable across different
+the compiler. On a cold build the runner retains the exact shallow Git objects
+under `~/.local/share/dev-pool/odin-lint/sources/`, separate from disposable
+builds. Rebuilds verify the pinned commit and object integrity and use a private
+index and fresh checkout, even when the executable cache was deleted. Only a new
+or missing source pin requires a download. Keep this user-owned directory private.
+An existing binary from an older runner may predate source retention; do one
+cold build while online to provision the source. Do not cache an executable across different
 compiler/host identities under a manually chosen key.
 
 To share compatible binaries across projects and worktrees, set `ODIN_LINT_CACHE`
-to an absolute directory in your existing user-owned tool store. For example:
+to an absolute directory in your existing user-owned tool store. On macOS use a stable directory outside protected folders for access to project
+files. For example:
 
 ```sh
-export ODIN_LINT_CACHE="$HOME/.cache/odin-lint"
+export ODIN_LINT_CACHE="$HOME/.local/share/dev-pool/odin-lint/bin"
 python3 tool/run-odin-lint.py odin-lint.lock.json --version
 ```
 

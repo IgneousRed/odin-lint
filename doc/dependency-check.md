@@ -1,26 +1,19 @@
-# Dependency availability checks
+# Dependency availability
 
-`nix-deps` supplies the shared `check-deps` command through the selected Nix
-environment. Run it before every commit:
+Run `./tool/dev ./tool/check-deps` for dependency changes, requested maintenance
+and releases. The release target includes this report. It reads the project pins
+and checks public release metadata without credentials or installing anything.
+A network failure leaves the online report incomplete. Use
+`./tool/dev ./tool/check-deps --offline` for local pin shape checks only.
 
-```sh
-./tool/dev check-deps
-# Equivalent project-root convenience wrapper:
-./tool/check-deps
-```
+- [Apple Silicon](../README.md#apple-silicon): the launcher locks the official
+  Odin source, installed tree, Homebrew LLVM/LLD, SDK and Python version. The compiler commit is a
+  parser compatibility requirement, not a floating monthly release.
+- [Linux](../README.md#linux-x86_64): `flake.nix` and `flake.lock` pin NixOS/nixpkgs
+  directly. The catalog must preserve the compiler revision, LLVM and Raylib ABI.
+- [Instrumentation](fuzzing.md): the separate source lock selects the supported
+  public CLI. Validate its compiler, scanner and coverage before upgrading.
 
-It reads exact GitHub revisions and NAR hashes from `flake.lock` and reports
-upstream availability without changing pins. `--offline` validates the locked
-input shape without network access; it is not an upstream availability result.
-Network errors leave the online check incomplete.
-
-Availability is not compatibility certification. Shared native/compiler updates
-belong to `nix-deps`; consumers follow its catalog and compare actual derivation
-and output identities before realization. The optional fuzzer source is pinned
-separately in `nix/odin-fuzz-source.nix` and must be reviewed explicitly when it is
-upgraded. The flake-input checker does not certify that separate payload pin.
-
-The command reuses the selected locked Python and Git. The project no longer
-vendors a checker or exports the former `lib.dependencyCheck`/runtime update
-manifest. Fresh setup realizes the reviewed environment using the normal
-`tool/dev` entrypoint; there is no ambient Python or sibling-checkout dependency.
+The report compares availability, not compatibility. Setup verifies downloaded
+bytes. Build and test the affected targets before changing a pin. Keep the
+verified inputs after setup; cleaning builds must not require a new download.
