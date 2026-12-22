@@ -5,11 +5,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+
+
+POOL = Path.home() / ".local/share/dev-pool/odin-fuzz"
 
 
 def pin():
@@ -28,22 +32,33 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def package(setup=False, offline=True):
+def environment(root, scanner_cache):
+    return {"ODIN_FUZZ": str(root / "odin-fuzz"),
+            "ODIN_FUZZ_SCANNER_CACHE": str(scanner_cache),
+            "ODIN_FUZZ_LLVM_BIN": "/opt/homebrew/opt/llvm/bin",
+            "ODIN_FUZZ_LLD_BIN": "/opt/homebrew/opt/lld/bin"}
+
+
+def package(setup=False, offline=True, local_archive=None):
     lock = pin()
     name = "odin-fuzz-" + lock["revision"]
-    pool = Path.home() / ".local/share/dev-pool/odin-fuzz"
-    base = pool / "archives" / lock["sha256"]
+    base = POOL / "archives" / lock["sha256"]
     archive = base / (name + ".tar.gz")
     root = base / name
+    if local_archive is not None and digest(local_archive) != lock["sha256"]:
+        raise ValueError("local odin-fuzz archive does not match the pin")
     if setup:
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if not offline and setup and not os.path.lexists(archive):
+    if setup and (local_archive is not None or not offline) and not os.path.lexists(archive):
         with tempfile.TemporaryDirectory(dir=base) as temp:
             download = Path(temp) / "source"
-            subprocess.run(["/usr/bin/curl", "-qfsSL", "--proto", "=https", "--max-time", "120",
-                            "--max-filesize", "16777216", "-o", download,
-                            "https://codeload.github.com/IgneousRed/odin-fuzz/tar.gz/" + lock["revision"]],
-                           check=True)
+            if local_archive is not None:
+                shutil.copyfile(local_archive, download)
+            else:
+                subprocess.run(["/usr/bin/curl", "-qfsSL", "--proto", "=https", "--max-time", "120",
+                                "--max-filesize", "16777216", "-o", download,
+                                "https://codeload.github.com/IgneousRed/odin-fuzz/tar.gz/" + lock["revision"]],
+                               check=True)
             if digest(download) != lock["sha256"]:
                 raise ValueError("unexpected odin-fuzz download")
             try:
@@ -82,10 +97,7 @@ def package(setup=False, offline=True):
             actual[path.relative_to(base).as_posix()] = digest(path)
     if actual != expected or not (root / "odin-fuzz").is_file():
         raise ValueError("odin-fuzz installation differs from pinned archive")
-    return {"ODIN_FUZZ": str(root / "odin-fuzz"),
-            "ODIN_FUZZ_SCANNER_CACHE": str(pool / "scanner" / lock["revision"]),
-            "ODIN_FUZZ_LLVM_BIN": "/opt/homebrew/opt/llvm/bin",
-            "ODIN_FUZZ_LLD_BIN": "/opt/homebrew/opt/lld/bin"}
+    return environment(root, POOL / "scanner" / lock["revision"])
 
 
 def raise_error(error):

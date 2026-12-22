@@ -8,6 +8,7 @@ package functions
 import "core:odin/ast"
 import "core:odin/parser"
 import "core:odin/tokenizer"
+import "core:slice"
 import "core:strings"
 import "core:path/filepath"
 
@@ -25,18 +26,35 @@ SECTION_VISIBILITIES :: []string{"Public", "Package", "File"}
 
 SECTION_IMPORTS :: []string{"Vendor", "Odin", "Project"}
 
+// ---------------- File ----------------
+
+@(private="file")
+POLICY_RULES :: []string{
+	"ARCH001", "ARCH002", "ARCH003", "ARCH004", "ARCH005", "ARCH006", "ARCH007", "ARCH008",
+	"IMPORT001", "VIS001", "VIS002", "PROC001", "SECTION001", "SECTION002", "SECTION003", "SECTION004",
+	"FILE001", "FILE002", "FILE003", "FILE004", "FILE005", "FILE006", "FLOW001",
+	"OWN001", "OWN002", "OWN005", "SIMPLIFY001",
+}
+
 // -------------------------------- Types --------------------------------
 
 // ---------------- Package ----------------
 
 Local_Check :: struct {
 	diagnostics: ^[dynamic]state.Diagnostic,
+	allowances: ^map[tokenizer.Pos]Lint_Allowance,
 	callbacks: map[^ast.Proc_Lit]bool,
 	proc_depth: int,
 	test_procedure, catalog_procedure: ^ast.Proc_Lit,
 	default_visibility: int,
 	role: Role,
 	has_role: bool,
+}
+
+Lint_Allowance :: struct {
+	pos: tokenizer.Pos,
+	rule: string,
+	used: bool,
 }
 
 Section :: struct {
@@ -109,6 +127,12 @@ visit_local :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 	}
 	check := cast(^Local_Check)visitor.data
 	#partial switch n in node.derived {
+	case ^ast.Import_Decl:
+		collect_allowance(check, n.attributes[:], nil)
+	case ^ast.Foreign_Import_Decl:
+		collect_allowance(check, n.attributes[:], nil)
+	case ^ast.Foreign_Block_Decl:
+		collect_allowance(check, n.attributes[:], nil)
 	case ^ast.Call_Expr:
 		for argument in n.args {
 			value := unwrap_parens(argument)
@@ -136,6 +160,7 @@ visit_local :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor {
 		check.proc_depth -= 1
 		return nil
 	case ^ast.Value_Decl:
+		collect_allowance(check, n.attributes[:], n)
 		if check.proc_depth != 0 {
 			return visitor
 		}
@@ -231,4 +256,61 @@ has_attribute :: proc(decl: ^ast.Value_Decl, name: string) -> bool {
 		}
 	}
 	return false
+}
+
+// ---------------- File ----------------
+
+@(private="file")
+collect_allowance :: proc(check: ^Local_Check, attributes: []^ast.Attribute, decl: ^ast.Value_Decl) {
+	key, value: ^ast.Expr
+	for attribute in attributes {
+		for element in attribute.elems {
+			name := element
+			field, assigned := element.derived.(^ast.Field_Value)
+			if assigned {name = field.field}
+			if ident, ok := name.derived.(^ast.Ident); !ok || ident.name != "lint_allow" {continue}
+			if key != nil {
+				append(check.diagnostics, state.Diagnostic{name.pos, "ALLOW001", "duplicate lint_allow on one declaration"})
+				return
+			}
+			key = name
+			if assigned {value = field.value}
+		}
+	}
+	if key == nil {return}
+	text := ""
+	if value != nil {
+		if literal, ok := value.derived.(^ast.Basic_Lit); ok {text, _ = metadata_string(literal.tok.text)}
+	}
+	parts := strings.split_n(text, ":", 4)
+	problem := ""
+	switch {
+	case decl == nil || len(decl.names) != 1:
+		problem = "lint_allow requires a single named declaration"
+	case len(parts) != 3:
+		problem = "malformed lint_allow: expected a string literal RULE:category:evidence-id"
+	case !slice.contains(POLICY_RULES, parts[0]):
+		problem = "unknown lint_allow rule"
+	case !slice.contains([]string{"performance", "memory", "correctness", "compiler"}, parts[1]):
+		problem = "invalid lint_allow category: expected performance, memory, correctness or compiler"
+	case:
+		valid := len(parts[2]) > 0
+		for ch, i in parts[2] {
+			if 'a' <= ch && ch <= 'z' || 'A' <= ch && ch <= 'Z' || '0' <= ch && ch <= '9' {continue}
+			if i > 0 && (ch == '-' || ch == '_' || ch == '.') {continue}
+			valid = false
+			break
+		}
+		if !valid {problem = "invalid lint_allow evidence ID: start with a letter or digit and use only ASCII letters, digits, '.', '_' or '-'"}
+	}
+	if problem != "" {
+		append(check.diagnostics, state.Diagnostic{key.pos, "ALLOW001", problem})
+		return
+	}
+	target := decl.pos
+	// Procedure-body placement rules report the proc keyword, not its name.
+	if (parts[0] == "ARCH004" || parts[0] == "PROC001") && len(decl.values) == 1 {
+		if literal, ok := unwrap_parens(decl.values[0]).derived.(^ast.Proc_Lit); ok {target = literal.pos}
+	}
+	check.allowances^[target] = {pos = key.pos, rule = parts[0]}
 }

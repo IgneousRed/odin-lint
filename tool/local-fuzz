@@ -1,0 +1,126 @@
+"""Run a trusted local odin-fuzz CLI, never the verification driver."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def selection(cwd, overrides):
+    config = ROOT / ".local/deps.json"
+    paths = {}
+    if config.parent.is_symlink():
+        raise ValueError("expected a real .local directory")
+    try:
+        mode = config.lstat().st_mode
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(mode):
+            raise ValueError("expected a regular .local/deps.json")
+        try:
+            paths = json.loads(config.read_text())
+        except ValueError as error:
+            raise ValueError(f".local/deps.json: {error}") from error
+        if not isinstance(paths, dict) or paths.keys() - {"odin-fuzz"}:
+            raise ValueError("expected an object mapping odin-fuzz to a path in .local/deps.json")
+    for override in overrides:
+        name, _, path = override.partition("=")
+        if name != "odin-fuzz" or not path:
+            raise ValueError("expected --local odin-fuzz=PATH")
+        paths[name] = str(cwd / path)
+    if not paths:
+        return None
+    path = paths["odin-fuzz"]
+    if not isinstance(path, str) or not path:
+        raise ValueError("expected an odin-fuzz path in .local/deps.json")
+    return ROOT / path
+
+
+def scanner_sources(directory):
+    for path in directory.iterdir():
+        if path.name.startswith("."):
+            continue
+        if path.is_symlink():
+            raise ValueError(f"linked scanner input: {path}")
+        if path.is_dir():
+            yield from scanner_sources(path)
+        elif path.suffix == ".odin":
+            yield path
+
+
+def snapshot(source, compiler, root=None):
+    for directory in ("src", "tool"):
+        if not stat.S_ISDIR((source / directory).lstat().st_mode):
+            raise ValueError(f"expected a real {directory} directory")
+    files = [source / name for name in ("odin-fuzz", "tool/odin_fuzz.py", "VERSION", "toolchain.lock.json")]
+    files.extend(sorted(scanner_sources(source / "src")))
+    if source / "src/main.odin" not in files:
+        raise ValueError("missing odin-fuzz scanner src/main.odin")
+    fingerprint = hashlib.sha256()
+    for path in files:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError(f"expected a regular file: {path}")
+        name = path.relative_to(source)
+        data = path.read_bytes()
+        fingerprint.update(os.fsencode(name) + b"\0" + hashlib.sha256(data).digest())
+        if name == Path("VERSION"):
+            version = data.decode().strip()
+            if not version or not version.isprintable():
+                raise ValueError("invalid local odin-fuzz VERSION")
+        elif name == Path("toolchain.lock.json"):
+            odin = json.loads(data)["odin"]
+        if root is not None:
+            destination = root / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+    if (odin["commit"], odin["sha256"], odin["llvm_major"]) != (compiler["REV"], compiler["SOURCE"], "23"):
+        raise ValueError("local odin-fuzz requires a different Odin or LLVM toolchain")
+    return version, fingerprint.hexdigest()
+
+
+def main(cwd, args):
+    overrides = []
+    while args[:1] == ["--local"]:
+        if len(args) < 2:
+            raise ValueError("expected --local odin-fuzz=PATH")
+        overrides.append(args[1])
+        args = args[2:]
+    if args[:1] != ["odin-fuzz"]:
+        raise ValueError("--local is only for the odin-fuzz command, not verification or release")
+    command = args[1:]
+    source = selection(cwd, overrides)
+    if source is None:
+        raise ValueError("set --local odin-fuzz=PATH or use ./tool/dev --profile fuzz odin-fuzz")
+    # The upstream argparse parser also accepts abbreviated options.
+    if any(arg.partition("=")[0] in ("--o", "--od", "--odi", "--odin") for arg in command):
+        raise ValueError("use the project compiler, not --odin")
+    tools_api = runpy.run_path(str(ROOT / "tool/fuzz-tools"))
+    with tempfile.TemporaryDirectory() as temp:
+        if stat.S_ISDIR(source.lstat().st_mode):
+            root = Path(temp)
+            _, digest = snapshot(source, runpy.run_path(str(ROOT / "tool/odin-path")), root)
+            tools = tools_api["environment"](root, tools_api["POOL"] / "local-scanner" / digest)
+            kind = "checkout"
+        else:
+            tools = tools_api["package"](setup=True, local_archive=source)
+            digest = tools_api["pin"]()["sha256"]
+            kind = "pinned archive"
+        print(f"odin-fuzz local {kind} {ascii(str(source))} sha256={digest}", file=sys.stderr, flush=True)
+        return subprocess.run([sys.executable, "-ISB", tools["ODIN_FUZZ"], *command],
+                              env=os.environ | tools).returncode
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(Path(sys.argv[1]), sys.argv[2:]))
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
+        sys.exit(f"Local odin-fuzz unavailable: {error}")

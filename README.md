@@ -18,15 +18,15 @@ hosts with their actual compiler and project configuration.
 
 ### Apple Silicon
 
-Install Apple Command Line Tools with the macOS 27.2 SDK and Homebrew
-`python@3.15` (3.15.3 under `/opt/homebrew`). Use Apple Git, Make and the
-Apple linker. Install Homebrew `llvm` (23.1.7 revision 1), `lld` (23.1.7)
-and their Z3 dependency (5.5.0). Verify those versions before setup.
+Install Apple Command Line Tools with the macOS 27.2 SDK. Use Apple Git,
+Make and the Apple linker. Install Homebrew `python@3.15`, `llvm`, `lld`
+and `z3` under `/opt/homebrew` at the [locked versions and revisions](tool/native.lock.json).
+Verify those versions before setup.
 From the project root, including a source archive:
 
 ```sh
 ./tool/odin-path
-./tool/dev make check test-cli lint ODIN_FLAGS=-thread-count:1
+./tool/dev make check ODIN_FLAGS=-thread-count:1
 ```
 
 Setup downloads only a missing [Odin source archive](https://codeload.github.com/odin-lang/Odin/tar.gz/709b1cf510c95f4890976aae2f57e06e2efde230),
@@ -35,19 +35,23 @@ It retains both under `~/.local/share/dev-pool/odin/`. To verify or rebuild
 from retained sources without a download use `./tool/odin-path --offline`.
 `./tool/dev` does this automatically. No other checkout or credentials are needed.
 
-To capture the development executable's stable path:
+After the compiler checks, build once for CLI tests and self-lint:
 
 ```sh
-lint_bin=$(./tool/dev make -s build ODIN_FLAGS=-thread-count:1) &&
-  "$lint_bin" --version
+lint_bin=$(./tool/dev make -s build) &&
+  "$lint_bin" --version &&
+  mkdir -p .work &&
+  ./tool/dev env ODIN_FLAGS=-thread-count:1 python3 test/test_cli.py &&
+  "$lint_bin" --root . src test
 ```
 
-Check `./tool/dev odin report` for `dev-2026-12:709b1cf` and LLVM 23.1.7.
+Check `./tool/dev odin report` for `dev-2026-12:709b1cf` and LLVM 23.1.8.
 The prebuilt upstream compiler and Homebrew Odin use different backends.
-The instrumented macOS [fuzz gate](doc/fuzzing.md)
-has separate prerequisites and requires `/usr/bin/sandbox-exec`. The complete
-suite also checks the optional consumer Nix recipe with `nix-instantiate`
-from Nix, without fetching a catalog or building a package for that test.
+The instrumented macOS [fuzz gate](doc/fuzzing.md) has separate prerequisites
+and requires `/usr/bin/sandbox-exec`. No Nix installation is needed on macOS,
+including for release checks. The package tests exercise the reviewed recipe's
+shell commands with an inert compiler. If the recipe changes, validate it with
+`nix-instantiate` on Linux before updating the digest in `test/test_nix_package.py`.
 
 ### Linux x86_64
 
@@ -164,7 +168,9 @@ launcher checks. `make verify` combines `lint` and `test`. Self-lint uses the
 working implementation after compiler checks. Setup or analysis failure is
 incomplete verification.
 
-Run [online dependency checks](doc/dependency-check.md) only for pin or recipe
+Run [`./tool/check-deps --offline`](doc/dependency-check.md) without activating
+the toolchain to check declarations and explicit local inputs. Run the online
+check (`./tool/check-deps`) only for pin or recipe
 changes, requested dependency maintenance and releases. Keep affected pin and
 compatibility checks independent of update availability.
 
@@ -175,7 +181,8 @@ independently. CLI regressions need a fresh debug build.
 ./tool/dev python3 test/test_dev.py
 ./tool/dev python3 test/test_nix_package.py
 ./tool/dev make test-odin ODIN_FLAGS='-thread-count:1 -define:ODIN_TEST_NAMES=test.section_policies'
-./tool/dev make build ODIN_FLAGS=-thread-count:1
+./tool/dev make build
+mkdir -p .work
 ./tool/dev env ODIN_FLAGS=-thread-count:1 python3 -m unittest discover -s test -p 'test_cli.py' -k compiler
 ```
 
@@ -195,10 +202,6 @@ Make and standalone runner compiler invocations default to two worker threads;
 Nix packages use the invocation's positive `NIX_BUILD_CORES`. Odin tests use one worker,
 a fixed seed, and fail on memory-tracker errors. Tests assert correctness and
 diagnostics, with no timings, throughput benchmarks, or performance thresholds.
-
-The [single-thread verification example](doc/fuzzing.md) selects one thread per
-invocation for compiler checks, package realization, fuzz targets and standalone
-runner builds without changing their defaults or locked compiler paths.
 
 See [fuzzing](doc/fuzzing.md) for LLVM setup, isolated input projects, persistent
 corpus storage and the instrumented release gate.

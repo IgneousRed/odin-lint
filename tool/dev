@@ -2,14 +2,19 @@
 # Start the project's compiler tools without importing a populated checkout.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-cd "$root"
+host=$(uname -s):$(uname -m)
 profile=dev
-if [ "${1:-}" = --profile ]; then
-    profile=${2:?missing profile}
-    shift 2
-fi
+case "${1:-}" in
+    --local|odin-fuzz)
+        [ "$host" = Darwin:arm64 ] || { echo 'Local odin-fuzz requires macOS arm64.' >&2; exit 2; }
+        exec "$root/tool/native" run odin python3 -IB tool/local-fuzz "$(pwd -P)" "$@" ;;
+    --profile)
+        profile=${2:?missing profile}
+        shift 2 ;;
+esac
+cd "$root"
 if [ "$#" -eq 0 ]; then set -- /bin/sh; fi
-case "$(uname -s):$(uname -m):$profile" in
+case "$host:$profile" in
     Darwin:arm64:dev)
         exec ./tool/native run odin "$@" ;;
     Darwin:arm64:fuzz)

@@ -1,0 +1,13 @@
+{
+  "homebrew": {
+    "python@3.15": {"version": "3.15.3", "revision": 0},
+    "llvm": {"version": "23.1.8", "revision": 0},
+    "lld": {"version": "23.1.8", "revision": 0},
+    "z3": {"version": "5.5.0", "revision": 0}
+  },
+  "sha256": {
+    "tool/native": "0beced95366b9b39cee3ee0e56c2430d25846709cf9aad6230d3b2d07cbf9af4",
+    "tool/odin-path": "4847912f3365e2a4c8fe449b10e384dd91f25f286300e120e8830df84986cc90",
+    "tool/check-publication": "86b6ec6b2e96c04f4c91c64c580fd18118236f961737b3ecf0a25352ba861eb2"
+  }
+}

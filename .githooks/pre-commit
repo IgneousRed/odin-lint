@@ -1,4 +1,6 @@
 #!/bin/sh
 set -eu
 root=$(git rev-parse --show-toplevel)
+export GIT_NO_LAZY_FETCH=1
+"$root/tool/check-deps" --offline --staged
 exec "$root/tool/check-publication" "$root" --staged

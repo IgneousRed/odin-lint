@@ -241,7 +241,7 @@ visit_references :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor
 				append(&r.providers, provider)
 			}
 		}
-		candidate := r.top_level && !n.is_mutable && visibility > 0 && !r.conditional && !has_non_visibility_attribute(n)
+		candidate := r.top_level && !n.is_mutable && visibility > 0 && !r.conditional && !has_semantic_attribute(n)
 		for attribute in n.attributes {ast.walk(visitor, attribute)}
 		r.type_context = true
 		ast.walk(visitor, n.type)
@@ -401,7 +401,11 @@ visit_references :: proc(visitor: ^ast.Visitor, node: ^ast.Node) -> ^ast.Visitor
 		return nil
 	case ^ast.Attribute:
 		for element in n.elems {
-			if field, ok := element.derived.(^ast.Field_Value); ok {ast.walk(visitor, field.value)}
+			if field, ok := element.derived.(^ast.Field_Value); ok {
+				// Even malformed lint metadata must not introduce a use or escape.
+				if key, named := field.field.derived.(^ast.Ident); named && key.name == "lint_allow" {continue}
+				ast.walk(visitor, field.value)
+			}
 		}
 		return nil
 	case ^ast.Field:

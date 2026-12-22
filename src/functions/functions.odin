@@ -9,6 +9,7 @@ import "core:fmt"
 import "core:mem"
 import "core:odin/ast"
 import "core:odin/parser"
+import "core:odin/tokenizer"
 import "core:path/filepath"
 import "core:slice"
 import "core:strconv"
@@ -199,6 +200,7 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 		if !changed {break}
 	}
 	role_names, role_dependencies := ROLE_NAMES, ROLE_DEPENDENCIES
+	allowances := make(map[tokenizer.Pos]Lint_Allowance)
 	for &parsed, file_index in files {
 		if !parsed.selected {
 			continue
@@ -209,7 +211,7 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 			output := &diagnostics
 			visibility := int(parser.parse_file_tags(file^).private)
 			check := Local_Check{
-				diagnostics = output, callbacks = make(map[^ast.Proc_Lit]bool),
+				diagnostics = output, callbacks = make(map[^ast.Proc_Lit]bool), allowances = &allowances,
 				default_visibility = visibility, role = from, has_role = has_role,
 			}
 			visitor := ast.Visitor{visit = visit_local, data = &check}
@@ -844,6 +846,26 @@ check_package :: proc(sources: []state.Source, root: string, collections: map[st
 			diagnostic.pos.file = strings.clone(diagnostic.pos.file)
 		}
 		mem.dynamic_arena_destroy(&transient)
+	}
+	// Match only after every policy has run. Never treat the body, line or file
+	// containing a declaration as part of its exception.
+	if len(allowances) > 0 {
+		kept := 0
+		for diagnostic in diagnostics {
+			if allowance, ok := allowances[diagnostic.pos]; ok && allowance.rule == diagnostic.rule {
+				allowance.used = true
+				allowances[diagnostic.pos] = allowance
+				continue
+			}
+			diagnostics[kept] = diagnostic
+			kept += 1
+		}
+		resize(&diagnostics, kept)
+		for _, allowance in allowances {
+			if !allowance.used {
+				append(&diagnostics, state.Diagnostic{allowance.pos, "ALLOW001", fmt.aprintf("stale lint_allow: no %s finding at this declaration", allowance.rule)})
+			}
+		}
 	}
 	// Local and package-wide phases share a deterministic diagnostic order.
 	slice.sort_by(diagnostics[:], proc(a, b: state.Diagnostic) -> bool {

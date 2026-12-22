@@ -17,6 +17,100 @@ PROJECT = Path(__file__).resolve().parents[1]
 DRIVER = runpy.run_path(str(PROJECT / "tool" / "fuzz.py"))
 
 
+class LocalFuzzerTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "tool").mkdir()
+        for name in ("local-fuzz", "fuzz-tools", "odin-fuzz.lock.json", "odin-path"):
+            shutil.copyfile(PROJECT / "tool" / name, self.root / "tool" / name)
+        self.source = self.root / "local source"
+        (self.source / "tool").mkdir(parents=True)
+        (self.source / "src").mkdir()
+        (self.source / "src/main.odin").write_text("package main\n")
+        (self.source / "VERSION").write_text("fixture")
+        (self.source / "tool/odin_fuzz.py").write_text("")
+        compiler = runpy.run_path(str(PROJECT / "tool/odin-path"))
+        (self.source / "toolchain.lock.json").write_text(json.dumps({"odin": {
+            "commit": compiler["REV"], "sha256": compiler["SOURCE"], "llvm_major": "23"}}))
+        (self.source / "odin-fuzz").write_text(
+            'import os, pathlib, sys\n'
+            'root = pathlib.Path(__file__).parent\n'
+            'print(os.environ["ODIN_FUZZ_SCANNER_CACHE"], sys.argv[1:])\n'
+            'print(sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()))\n')
+
+    def invoke(self, *args, success=True):
+        result = subprocess.run([sys.executable, "-IB", "tool/local-fuzz", str(self.source), *args],
+                                cwd=self.root, env={"HOME": str(self.root)}, text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+        if not success:
+            self.assertIn("Local odin-fuzz unavailable", result.stderr)
+            self.assertFalse(result.stdout)
+        return result
+
+    def test_local_snapshot_selection_and_cache_identity(self):
+        (self.root / ".local").mkdir()
+        (self.root / ".local/deps.json").write_text('{"odin-fuzz": "local source"}')
+        first = self.invoke("odin-fuzz", "--version")
+        self.assertIn("local-scanner/" + first.stderr.split("sha256=")[1].strip(), first.stdout)
+        self.assertIn("['--version']", first.stdout)
+        (self.source / "src/.private").mkdir()
+        (self.source / "src/.private/skip.odin").write_text("not public")
+        (self.source / "tool/extra.py").write_text("not runtime")
+        self.assertEqual(first.stdout, self.invoke("odin-fuzz", "--version").stdout)
+        (self.root / ".local/deps.json").write_text('{"odin-fuzz": "missing"}')
+        self.invoke("odin-fuzz", success=False)
+        args = ("--local", "odin-fuzz=missing", "--local", "odin-fuzz=.", "odin-fuzz", "--version")
+        self.assertEqual(first.stdout, self.invoke(*args).stdout)
+        (self.source / "src/new.odin").write_text("package main\n")
+        added = self.invoke(*args)
+        self.assertIn("src/new.odin", added.stdout)
+        self.assertNotEqual(first.stderr.split("sha256=")[1], added.stderr.split("sha256=")[1])
+        (self.source / "tool/odin_fuzz.py").write_text("# edited\n")
+        self.assertNotEqual(added.stdout, self.invoke(*args).stdout)
+
+    def test_invalid_overrides_never_run_a_command(self):
+        local = ("--local", f"odin-fuzz={self.source}")
+        self.invoke(*local, "make", "release-check", success=False)
+        self.invoke("--local", "other=.", "odin-fuzz", success=False)
+        self.invoke(*local, "odin-fuzz", "doctor", "--odin=/other", success=False)
+        self.invoke("--local", "odin-fuzz=VERSION", "odin-fuzz", success=False)
+        link = self.source / "src/linked.odin"
+        link.symlink_to("main.odin")
+        self.invoke(*local, "odin-fuzz", success=False)
+        link.unlink()
+        (self.source / "toolchain.lock.json").write_text('{"odin": {}}')
+        self.invoke(*local, "odin-fuzz", success=False)
+
+    def test_offline_audit_reads_the_live_payload_without_running_or_staging_it(self):
+        for name in ("tool/check-deps", "tool/native", "tool/check-publication", "tool/native.lock.json",
+                     "flake.nix", "flake.lock"):
+            shutil.copyfile(PROJECT / name, self.root / name)
+        (self.root / ".local").mkdir()
+        config = self.root / ".local/deps.json"
+        config.write_text('{"odin-fuzz":"local source"}')
+
+        def audit(*options):
+            result = subprocess.run([sys.executable, "-IB", "../tool/check-deps", "--offline", *options],
+                                    cwd=self.source, env={"PATH": "", "HOME": str(self.root)},
+                                    text=True, capture_output=True, check=True)
+            return result.stdout.splitlines()[0]
+
+        first = audit()
+        self.assertTrue(first.startswith("Local odin-fuzz checkout"))
+        self.assertIn(self.invoke("odin-fuzz").stderr.split("sha256=")[1].strip(), first)
+        config.write_text('{"odin-fuzz":"missing"}')
+        args = ("--local", "odin-fuzz=missing", "--local", "odin-fuzz=.")
+        self.assertEqual(first, audit(*args))
+        (self.source / "src/main.odin").write_text("package main // working edit\n")
+        self.assertNotEqual(first, audit(*args))
+        (self.source / "odin-fuzz").write_text('raise SystemExit("must not run")')
+        audit(*args)
+        self.assertTrue(audit("--published").startswith("Pinned Odin"))
+        self.assertEqual(list((self.root / ".local").iterdir()), [config])
+
+
 def application(name):
     return {"name": name, "path": "src", "status": "explored",
             "coverage_mode": "llvm_sancov", "executions": 2,

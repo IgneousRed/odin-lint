@@ -38,7 +38,7 @@ and original source positions; source files are never rewritten.
 | `ARCH008` | A storage worker performs modeled network I/O, or a network worker performs modeled filesystem I/O, directly or transitively. Coordinate through effects and owned messages. |
 | `IMPORT001` | Top-level ordinary/foreign imports follow declarations, or ordinary imports reverse Vendor → Odin (`core:`/`base:`) → Project grouping. Reorder them. |
 | `VIS001` | `private` attribute repeats the effective file default. Remove it. |
-| `VIS002` | A used non-public declaration can have narrower visibility given complete sibling references. Public exports remain API boundaries; ambiguous uses and non-visibility attributes exclude narrowing. |
+| `VIS002` | A used non-public declaration can have narrower visibility given complete sibling references. Public exports remain API boundaries; ambiguous uses and semantic attributes exclude narrowing. |
 | `PROC001` | Nested procedure literal not passed directly as a callback. Move it to file scope or pass it directly. Named/parenthesized arguments are supported. |
 | `SECTION001` | Header dash counts differ, are not powers of two, or skip levels. Use 32-dash major, 16-dash minor, then halved subsection levels. |
 | `SECTION002` | Major/minor name or order is invalid, or a section repeats under the same parent. |
@@ -54,12 +54,50 @@ and original source positions; source files are never rewritten.
 | `OWN001` | A direct/helper/callback write or destructive operation targets protected relational storage or published catalog data. Use engine operations or demonstrably owned unpublished data; local snapshot working fields are separately checked. |
 | `OWN002` | UI invokes meaningful-state mutation, functions invokes transactions, a concrete owner mutation lacks its required transaction, or a transaction opened here has an unfinished exit. |
 | `OWN005` | A known live-state transfer contradicts a precondition explicitly established by its engine implementation. The message identifies the procedure, failed expression, required truth value and declaration location. |
-| `SIMPLIFY001` | File- or package-private procedure has exactly one resolved call in its package, no escaping/uncertain uses, no call-graph cycle, and only visibility attributes. Procedure size is irrelevant. Inline it; this is a lint error. |
+| `SIMPLIFY001` | File- or package-private procedure has exactly one resolved call in its package, no escaping/uncertain uses, no call-graph cycle, and no semantic attributes. Procedure size is irrelevant. Inline it; this is a lint error. |
 
 Pure roles are `catalog`, `functions`, `migrations`, `state`, and `views`. Unused
 imports/locals/declarations, shadowing, casts, semicolons, deprecated syntax,
 trailing commas, and compiler `using` conventions belong to the preceding Odin
 checks, not to lint rules.
+
+## Declaration exceptions
+
+Use an exception only when no simpler compliant solution works and the
+regression is demonstrated. For example, if inlining causes a measured slowdown:
+
+```odin
+@(private="file")
+@(lint_allow="SIMPLIFY001:performance:bench-042")
+measure :: proc() { /* ... */ }
+```
+
+Pass `-custom-attribute:lint_allow` to Odin, not to the linter. The attribute
+takes a string literal `RULE:category:evidence-id`. Use an exact active rule ID
+from the table and one of these categories:
+
+| Category | Evidence |
+| --- | --- |
+| `performance` | Reproducible benchmark showing a regression |
+| `memory` | Measured increase in memory or stack use |
+| `correctness` | Reproducible behavioral failure |
+| `compiler` | Minimal reproduction of a compiler limitation |
+
+The ID must start with an ASCII letter or digit and may also contain
+`.`, `_` and `-`. It must identify evidence reviewers can reproduce. Lint
+checks the reference's syntax, not the evidence or its merits. Organization,
+readability, procedure length and personal preference never qualify.
+
+All rules run first. One attribute on a single named declaration can exempt
+only that rule's finding at its name or directly declared `proc` keyword.
+It cannot cover file or section headers, imports, uses inside a body, nested
+declarations, other rules or compiler errors. Visibility and `lint_allow`
+are not semantic attributes; neither makes a procedure escape analysis.
+
+Malformed, unknown, duplicate, misplaced and stale exceptions produce
+`ALLOW001` (exit 1), which cannot itself be exempted. Invalid exceptions
+leave the underlying findings intact. Remove the attribute when the finding
+no longer exists. Odin may reject duplicate attributes before lint runs.
 
 ## Source roles
 
@@ -277,7 +315,7 @@ references are confined to that file. Public exports are preserved regardless
 of locally saved consumers. Resolution follows stable alias references,
 initializers, signatures, callbacks and expression uses; zero-use declarations
 remain the preceding compiler's responsibility. Entry points and declarations
-with attributes other than visibility are excluded.
+with attributes other than visibility and `lint_allow` are excluded.
 
 The pure `check_package` API accepts multiple complete packages and
 analysis-only consumers. Its optional `complete_project` argument remains for
@@ -429,7 +467,7 @@ providers, and unmatched guards remain local uncertainty. A filename such as
 inferred from filenames or the host, and the linter never invokes the compiler.
 
 The call graph follows resolved aliases and includes nested procedure
-relationships. Recursive cycles suppress inlining. Non-visibility attributes
+relationships. Recursive cycles suppress inlining. Semantic attributes
 also exclude a procedure. Declaration ordering uses the broader reference graph
 described above. These are review suggestions and do not rewrite source files.
 

@@ -18,15 +18,17 @@ and a Marketplace action are outside the current distribution scope.
 
 Publish only portable source, tests, reviewed build recipes and documentation.
 
-Use the standalone checker with Python 3.9 or later and Git. Check the index
-before committing and the exact outgoing commit before publishing:
+Enable the pre-commit and pre-push hooks with `git config core.hooksPath .githooks`.
+They check the index and exact outgoing revisions respectively.
+Run only missing checks manually with Python 3.9 or later and Git.
+Replace `HEAD` with the outgoing revision if different:
 
 ```sh
+./tool/check-deps --offline --staged
 ./tool/check-publication --staged
 ./tool/check-publication --revision HEAD
 ```
 
-The pre-commit hook runs the staged check when enabled. Otherwise run it manually.
 The staged check inspects indexed bytes, not unrelated ignored/untracked files.
 The revision check inspects that exact commit. Neither certifies the absence of
 all secrets or audits old ancestry: manually review the outgoing commits and

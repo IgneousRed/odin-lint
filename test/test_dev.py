@@ -1,10 +1,14 @@
 """Offline contracts for the project-owned compiler bootstrap."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -15,15 +19,52 @@ NATIVE = runpy.run_path(str(PROJECT / "tool/native"))
 
 
 class LauncherTests(unittest.TestCase):
+    def test_commit_audits_index_not_worktree_or_local_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("tool/check-deps", "tool/native", "tool/odin-path", "tool/check-publication",
+                         "tool/native.lock.json", "tool/odin-fuzz.lock.json", "flake.nix", "flake.lock"):
+                (root / name).parent.mkdir(exist_ok=True)
+                shutil.copy2(PROJECT / name, root / name)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            subprocess.run(["git", "init", "-q", "--template="], cwd=root, env=env, check=True)
+            env["GIT_INDEX_FILE"] = str(root / ".git/alternate")
+            subprocess.run(["git", "add", "."], cwd=root, env=env, check=True)
+            (root / ".local").mkdir()
+            (root / ".local/deps.json").write_text("invalid")
+            command = [sys.executable, "-IB", "tool/check-deps", "--offline", "--staged"]
+            subprocess.run(["git", "update-index", "--chmod=-x", "tool/odin-path"], cwd=root, env=env, check=True)
+            result = subprocess.run(command, cwd=root, env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"tool/odin-path", result.stderr)
+            subprocess.run(["git", "update-index", "--chmod=+x", "tool/odin-path"], cwd=root, env=env, check=True)
+            pins = json.loads((root / "tool/native.lock.json").read_bytes())
+            pins["homebrew"]["llvm"]["revision"] = -1
+            for name, invalid in (("tool/odin-fuzz.lock.json", b"{}"),
+                                  ("tool/native.lock.json", json.dumps(pins).encode()),
+                                  ("tool/odin-path", b"changed launcher")):
+                with self.subTest(name=name):
+                    path = root / name
+                    good = path.read_bytes()
+                    path.write_bytes(invalid)
+                    subprocess.run(command, cwd=root, env=env, check=True, capture_output=True)
+                    subprocess.run(["git", "add", name], cwd=root, env=env, check=True)
+                    path.write_bytes(good)
+                    result = subprocess.run(command, cwd=root, env=env, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"Dependency check incomplete", result.stderr)
+                    subprocess.run(["git", "add", name], cwd=root, env=env, check=True)
+
     def test_public_tool_modes_and_checksums(self):
-        doc = (PROJECT / "doc/integration.md").read_text()
+        hashes = json.loads((PROJECT / "tool/native.lock.json").read_bytes())["sha256"]
         for name in ("tool/dev", "tool/odin-path", "tool/native", "tool/check-publication", "tool/check-deps"):
             path = PROJECT / name
             self.assertFalse(path.is_symlink())
             self.assertTrue(path.is_file())
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755)
             if name in ("tool/odin-path", "tool/native", "tool/check-publication"):
-                self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), doc)
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), hashes[name])
 
     def test_offline_setup_refuses_missing_corrupt_and_substituted_inputs(self):
         bootstrap = runpy.run_path(str(PROJECT / "tool/odin-path"))

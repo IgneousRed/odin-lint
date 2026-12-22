@@ -5,21 +5,16 @@
 The [Apple Silicon commands](../README.md#apple-silicon) build working sources.
 `./tool/dev` selects the pinned compiler via `./tool/native run odin`.
 The [compiler setup](../tool/odin-path) verifies the pinned source archive,
-compiler and libraries. On Apple Silicon use Homebrew LLVM and LLD 23.1.7,
+compiler and libraries. On Apple Silicon use Homebrew LLVM and LLD 23.1.8,
 not the prebuilt upstream compiler with a different LLVM backend. The developer
 build uses the Apple linker and macOS 27.2 SDK. A local build is
 specific to the checkout and host. Serialize builds in one checkout. The Git
 revision stamp does not identify uncommitted edits.
 
 These project-owned tools include the [MIT notice](../tool/LICENSE.native).
-Check the regular files, executable modes and hashes offline with
-`./tool/dev python3 test/test_dev.py`.
-
-| File | SHA-256 |
-| --- | --- |
-| `tool/native` | `0beced95366b9b39cee3ee0e56c2430d25846709cf9aad6230d3b2d07cbf9af4` |
-| `tool/odin-path` | `6514078c869df3d65d81a6b32422d0859c2a342d733026c0130f6ce7bd56ea78` |
-| `tool/check-publication` | `86b6ec6b2e96c04f4c91c64c580fd18118236f961737b3ecf0a25352ba861eb2` |
+Run `./tool/check-deps --offline` to compare them with the
+[native lock](../tool/native.lock.json) before setup. After setup,
+`./tool/dev python3 test/test_dev.py` also checks executable modes.
 
 ## Optional Nix integration
 
@@ -67,11 +62,8 @@ command runs from any project directory without Python, Git, a source checkout,
 or a cache resolver at runtime. Its compiler checks during packaging do not
 replace the consuming project's compiler gates.
 
-Package compiler checks and builds use Nix's normalized `NIX_BUILD_CORES` concurrency. Set
-the Nix cores option per invocation before the outer environment launcher when
-a check-thread limit is required; the setting must cover the initial package
-realization, not only a later command. All vet/style/unused checks remain active.
-All other compiler and build flags remain unchanged.
+Package compiler checks and builds use Nix's normalized `NIX_BUILD_CORES` concurrency.
+Set the Nix cores option before the outer launcher to control package realization.
 
 An explicit upgrade
 changes the source revision, fixed hash and version together after review and
@@ -164,6 +156,12 @@ files default to `.work/odin-lint/` next to it, outside the linter's source grap
 
 ## Run compiler checks, then lint
 
+If sources use [declaration exceptions](rules.md#declaration-exceptions),
+add `-custom-attribute:lint_allow` to each affected Odin check, build and test
+invocation. Keep all other flags. Use a linter revision that validates the
+attribute: 0.9.0 treats it as an unrelated compiler attribute and can miss
+single-use findings.
+
 Use the project's actual entry point, collections, defines, and target for Odin
 checks. Use maximal compatible compiler vetting on first-party packages. This example
 assumes a single-package application named `src` in `src/`:
@@ -235,7 +233,7 @@ zeros and non-integers fail setup before compiler/cache access. All other build
 flags and compiler identity checks remain fixed:
 
 ```sh
-ODIN_LINT_THREAD_COUNT=1 python3 tool/run-odin-lint.py odin-lint.lock.json --version
+ODIN_LINT_THREAD_COUNT=4 python3 tool/run-odin-lint.py odin-lint.lock.json --version
 ```
 
 The effective thread flag is included in the cache key. Unset and explicit `2`

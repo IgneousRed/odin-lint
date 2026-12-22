@@ -207,15 +207,15 @@ declaration_group :: proc(r: ^References, decl: ^ast.Value_Decl) -> (visibility:
 }
 
 required_declaration :: proc(decl: ^ast.Value_Decl, name: string) -> bool {
-	return name == "main" || has_non_visibility_attribute(decl)
+	return name == "main" || has_semantic_attribute(decl)
 }
 
-has_non_visibility_attribute :: proc(decl: ^ast.Value_Decl) -> bool {
+has_semantic_attribute :: proc(decl: ^ast.Value_Decl) -> bool {
 	for attribute in decl.attributes {
 		for element in attribute.elems {
 			name := element
 			if field, ok := element.derived.(^ast.Field_Value); ok {name = field.field}
-			if ident, ok := name.derived.(^ast.Ident); !ok || ident.name != "private" {return true}
+			if ident, ok := name.derived.(^ast.Ident); !ok || ident.name != "private" && ident.name != "lint_allow" {return true}
 		}
 	}
 	return false

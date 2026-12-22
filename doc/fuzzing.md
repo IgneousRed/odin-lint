@@ -12,9 +12,9 @@ absent coverage feedback is incomplete verification.
 
 Start with [Apple Silicon setup](../README.md#apple-silicon). The gate also
 requires `/usr/bin/sandbox-exec`. Use Odin dev-2026-12 built with Homebrew
-LLVM 23.1.7. The compiler, Clang and LLD must agree on the LLVM version.
+LLVM 23.1.8. The compiler, Clang and LLD must agree on the LLVM version.
 Keep the optional `fuzz` profile separate from ordinary development.
-Install the [0.8.0 CLI](https://github.com/IgneousRed/odin-fuzz/blob/c99d6a252faf1a77648e39f2d64abad31b953f1c/GUIDE.md)
+Install the [0.8.1 CLI](https://github.com/IgneousRed/odin-fuzz/blob/c2bd6a8b0625e1b869c5de7d26e681f7a85f04ae/GUIDE.md)
 from the exact [source lock](../tool/odin-fuzz.lock.json) and check the selected tools:
 
 ```sh
@@ -42,16 +42,7 @@ checkout are required.
 The direct driver accepts `--thread-count`; the selected value is forwarded to
 both LLVM-IR and fallback ASan builds and retained in `verification.json`.
 Automatic scanner builds receive the same selection.
-Seed compiler checks retain their separate per-invocation `ODIN_FLAGS`. To run
-every compiler path with one thread, including the standalone distribution tests:
-
-```sh
-./tool/dev make release-check \
-  ODIN_FLAGS=-thread-count:1 FUZZ_THREADS=1
-```
-
-These selections do not change the default compiler settings or substitute the
-locked compiler/scanner.
+Seed vetting uses `ODIN_FLAGS` independently of scanner and target builds.
 
 `make fuzz` completes its compiler/self-lint prerequisite in the active environment
 and then enters the optional profile. Use `make fuzz-run` for the campaign alone
@@ -65,6 +56,32 @@ obtains its required fuzz evidence from macOS.
 Use the pinned [public CLI](https://github.com/IgneousRed/odin-fuzz) and its
 published adoption guide. Do not substitute an ambient scanner or a different
 compiler. Missing or stale inputs are setup failures.
+
+### Try local odin-fuzz changes (Apple Silicon)
+
+Run the CLI directly against a trusted checkout or an exact copy of the locked
+source archive. Neither command downloads anything.
+
+```sh
+./tool/dev --local odin-fuzz=/path/to/checkout odin-fuzz --version
+./tool/dev --local odin-fuzz=/path/to/source.tar.gz odin-fuzz doctor
+```
+
+The direct `./tool/dev odin-fuzz …` command and the [dependency audit](dependency-check.md)
+read ignored `.local/deps.json`, for example `{"odin-fuzz":"../my-checkout"}` relative to
+the project root. Leading `--local odin-fuzz=PATH` options resolve from the
+invoking directory. The last option wins over earlier options and the file.
+Missing or invalid selections fail without falling back.
+
+Each checkout run snapshots the entry point, `tool/odin_fuzz.py`, `VERSION`,
+`toolchain.lock.json` and non-hidden `src/**/*.odin` files, including uncommitted
+changes. Use regular files and the project's Odin and LLVM versions. The launcher
+prints the path and content SHA-256 to stderr and isolates the scanner cache by
+that digest. A matching archive uses the normal verified installation and cache.
+Local runs do not count as verification. The `fuzz` profile, campaign driver and
+release checks always use the published pin.
+
+## Campaign inputs and results
 
 Each run copies the
 current `src`, `VERSION` and root `odin-fuzz.json` into `.work/fuzz/target`.

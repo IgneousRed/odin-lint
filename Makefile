@@ -111,5 +111,6 @@ check-deps:
 # Preserve the original full gate for existing release callers.
 precommit: release-check
 
-release-check: check-deps
+release-check:
+	./tool/check-deps --published
 	$(MAKE) verify fuzz

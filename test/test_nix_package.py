@@ -1,5 +1,6 @@
-"""Exercise the evaluated canonical package phase with an inert compiler."""
+"""Exercise the canonical package's build commands with an inert compiler."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 
@@ -26,6 +28,15 @@ CHECK_FLAGS = {"-vet", "-vet-tabs", "-vet-using-param", "-vet-nil-deref",
 class CanonicalPackageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if sys.platform == "darwin":
+            # Use the literal shell from the recipe evaluated for 0.9.0. Fail
+            # closed on edits rather than interpreting arbitrary Nix as shell.
+            recipe = (ROOT / "nix/package.nix").read_bytes()
+            if hashlib.sha256(recipe).hexdigest() != "90910cc89b171786bb2084c7b590d01889324c98456d0e361abd1d6a0831cfe4":
+                raise AssertionError("Revalidate the changed package with Nix on Linux before updating its digest")
+            phase = recipe.decode().split("  buildPhase = ''\n", 1)[1].split("  '';", 1)[0]
+            cls.build_phase = textwrap.dedent(phase).replace("''${", "${").replace("${revision}", "0" * 40)
+            return
         # Evaluate only this public recipe. No catalog, store build or flake is needed.
         evaluator = shutil.which("nix-instantiate") or "/nix/var/nix/profiles/default/bin/nix-instantiate"
         expression = """(import ./nix/package.nix {
@@ -74,6 +85,7 @@ class CanonicalPackageTests(unittest.TestCase):
                 self.assertIn("-vet-unused-procedures", commands[2])
                 self.assertIn("-vet-packages:src,effects,state", commands[2])
                 self.assertEqual(commands[3][:5], ["build", "src", "-debug", "-o:speed", "-thread-count:" + cores])
+                self.assertIn("-define:ODIN_LINT_REVISION=" + "0" * 40, commands[3])
                 self.assertEqual(commands[3][-1], "-out:odin-lint")
 
     def test_invalid_core_counts_fail_before_the_first_compiler_call(self):

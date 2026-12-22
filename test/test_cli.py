@@ -325,6 +325,100 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("SIMPLIFY001: inline helper: one call within the package", result.stderr)
 
+    def test_lint_allow_matches_only_the_declaration_and_rule(self):
+        source = self.write("src/main.odin")
+        for rule, other in (("SIMPLIFY001", "VIS002"), ("VIS002", "SIMPLIFY001")):
+            with self.subTest(rule=rule):
+                source.write_text(
+                    "package src\n" + section("Procedures", "Public")
+                    + "main :: proc() {first(); second()}\n" + f"// {'-' * 16} Package {'-' * 16}\n"
+                    + f'@(private, lint_allow="{rule}:memory:stack-42") first :: proc() {{}}; '
+                    + '@(private) second :: proc() {}\n', encoding="utf-8",
+                )
+                self.check(source.parent, "-custom-attribute:lint_allow")
+                result = self.lint(source)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                lines = result.stderr.splitlines()
+                self.assertEqual(len(lines), 4, lines)
+                self.assertIn(": FILE006:", lines[0])  # Package visibility majority is unchanged.
+                self.assertIn(f": {other}:", lines[1])
+                self.assertIn("first", lines[1])
+                self.assertTrue(all("second" in line for line in lines[2:]), lines)
+
+    def test_lint_allow_requires_a_real_finding(self):
+        source = self.write("src/main.odin")
+        for category in ("performance", "memory", "correctness", "compiler"):
+            with self.subTest(category=category):
+                source.write_text(
+                    "package src\n" + section("Procedures", "Public")
+                    + "main :: proc() {helper()}\n" + f"// {'-' * 16} File {'-' * 16}\n"
+                    + f'@(lint_allow="SIMPLIFY001:{category}:bench-042")\n'
+                    + '@(private="file") helper :: proc() {}\n', encoding="utf-8",
+                )
+                self.check(source.parent, "-custom-attribute:lint_allow")
+                result = self.lint(source)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        source.write_text(source.read_text().replace("{helper()}", "{helper(); helper()}"), encoding="utf-8")
+        self.check(source.parent, "-custom-attribute:lint_allow")
+        result = self.lint(source)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("main.odin(6:3): ALLOW001: stale lint_allow", result.stderr)
+
+    def test_invalid_lint_allow_never_hides_the_original_rule(self):
+        source = self.write("src/main.odin")
+        for payload, message in (
+            ("", "malformed"), ("=helper", "malformed"), ("=42", "malformed"),
+            ('="SIMPLIFY001:performance"', "malformed"),
+            ('="SIMPLIFY001:performance:bench:042"', "malformed"),
+            ('="OWN004:memory:measure-7"', "unknown"), ('="ALLOW001:compiler:bug-1"', "unknown"),
+            ('="SIMPLIFY001:organization:keep"', "category"),
+            ('="SIMPLIFY001:performance:"', "evidence"),
+            ('="SIMPLIFY001:memory:  "', "evidence"),
+            ('="SIMPLIFY001:correctness:free prose"', "evidence"),
+        ):
+            with self.subTest(payload=payload):
+                source.write_text(
+                    "package src\n" + section("Procedures", "Public")
+                    + "main :: proc() {helper()}\n" + f"// {'-' * 16} File {'-' * 16}\n"
+                    + f'@(private="file", lint_allow{payload}) helper :: proc() {{}}\n', encoding="utf-8",
+                )
+                self.check(source.parent, "-custom-attribute:lint_allow")
+                result = self.lint(source)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertRegex(result.stderr, f"ALLOW001: .*{message}")
+                self.assertIn("SIMPLIFY001: inline helper:", result.stderr)
+
+    def test_lint_allow_rejects_duplicates_and_does_not_cover_nested_code(self):
+        # Odin itself rejects repeated keys in active code. Lint also sees saved inactive declarations.
+        source = self.write(
+            "src/main.odin", "package src\n" + section("Procedures", "Public")
+            + '@(lint_allow="PROC001:compiler:repro-1") main :: proc() {nested :: proc() {}; nested()}\n'
+            + 'when false { @(lint_allow="SECTION003:memory:a") @(lint_allow="SECTION003:memory:b") X :: 1 }\n',
+        )
+        self.check(source.parent, "-custom-attribute:lint_allow")
+        result = self.lint(source)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for finding in ("ALLOW001: duplicate", "ALLOW001: stale", "PROC001: move", "SECTION003: place"):
+            self.assertIn(finding, result.stderr)
+
+    def test_lint_allow_procedure_keyword_and_selected_files(self):
+        source = self.write(
+            "src/state/state.odin", "package state\n" + section("Procedures", "Public")
+            + '@(lint_allow="ARCH004:compiler:repro-1")\nrun :: proc() {}\n',
+        )
+        other = self.write(
+            "src/state/support.odin", "#+private file\npackage state\n" + section("Procedures", "File")
+            + '@(lint_allow="SIMPLIFY001:memory:stack-1")\nother :: proc() {}\n',
+        )
+        self.check(source.parent, "-custom-attribute:lint_allow", library=True)
+        result = self.lint(source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.lint(source, other)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("ALLOW001: stale", result.stderr)
+        self.assertIn("ARCH004:", result.stderr)
+        self.assertNotIn("state.odin(", result.stderr)
+
     def test_inactive_when_does_not_disable_local_analysis(self):
         source = self.write(
             "src/main.odin", "package src\n" + section("Procedures", "Public")
