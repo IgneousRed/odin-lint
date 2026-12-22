@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the Git index (default) or an exact revision before public publication.
+"""Audit the Git index (default) or a revision and its ancestry before public publication.
 
 This is a conservative accidental-disclosure guard, not a secret-scanner guarantee.
 It prints paths and categories, never matching secret values. No files are changed.
@@ -14,10 +14,43 @@ import tempfile
 
 RESERVED = {'.private', '.local', '.work', '.vendor', '.tmp', '.deps', '.env',
             '.DS_Store', '__pycache__', '.venv', 'node_modules', '.ssh', '.aws', '.gnupg'}
-LEGACY_ROOTS = {'docs', 'tests', 'scripts', 'notes', 'todo', 'rework'}
+PUBLIC = re.compile(
+    r'LICENSE|Makefile|README\.md|VERSION|\.git(?:ignore|attributes)|\.githooks/pre-(?:commit|push)'
+    r'|flake\.(?:lock|nix)|odin-fuzz\.json|nix/package\.nix'
+    r'|src/(?:\w+/)*\w+\.odin|doc/(?:dependency-check|design|fuzzing|integration|publishing|releases|rules)\.md'
+    r'|test/(?:\w+\.odin|(?:test_\w+|consumer_fixture)\.py|fuzz/[\w-]+\.json)'
+    r'|tool/(?:LICENSE\.native|check-deps|check-publication|dev|fuzz-tools|fuzz\.py|local-fuzz|native'
+    r'|(?:native|odin-fuzz)\.lock\.json|odin-path|run-odin-lint\.py)')
+# Additional paths in the reviewed, archived source layouts, never the index.
+HISTORICAL = re.compile(
+    r'AGENTS\.md|nix-project-dev\.lock\.json|nix/(?:source-files|(?:odin-fuzz-(?:package|source)|toolchain)\.nix)'
+    r'|nix/llvm23/(?:upstream/)?(?:[\w.-]+\.(?:nix|patch|py)|COPYING|manifest\.json|README\.md|SHA256SUMS)'
+    r'|(?:scripts|tool)/(?:environment-exec\.py|retain-nix-environment)'
+    r'|scripts/(?:check-deps(?:\.py)?|dev|fuzz\.py|publication-guard\.py|run-odin-lint\.py|test-dev\.py)')
 SECRET = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|'
                     rb'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|'
                     rb'AKIA[0-9A-Z]{16}')
+# Allow portable examples and shared system directories, not account-specific paths.
+PERSONAL_PATH = re.compile(
+    rb'(?:/Users/|/home/)(?!(?:me|example|public|shared)/)[\w.-]+/'
+    rb'|(?:~|\$(?:HOME|\{HOME\}))/\.(?:agents|codex|claude|t3|local/bin)/', re.I)
+PRIVATE_GUIDANCE = re.compile(
+    rb'\b(?:coding[- ]skill|local\s+agent\s+skill|private\s+companion|standing\s+permissions)\b'
+    rb'|\b(?:only|delegate to|hand off to|use)\s+(?:gemini|claude|codex|gpt)[ -][\w.-]+'
+    rb'|\b(?:designated\s+triage\s+owner|push`?\s+includes\s+a\s+release)\b'
+    rb'|refs/t3[/]|t3-thread[:]|\.private[/]+(?:[\w.-]+/)*agents\.md', re.I)
+
+
+def check_content(label, data, errors):
+    if SECRET.search(data):
+        errors.add(label + ': possible secret')
+    normalized = data.replace(b'\\', b'/').replace(b'//', b'/')
+    if PERSONAL_PATH.search(normalized) or PRIVATE_GUIDANCE.search(normalized):
+        errors.add(label + ': personal path or workflow')
+    if (label.endswith('.md') or '/' not in label and label != '.gitignore') and b'.private/' in normalized.lower():
+        errors.add(label + ': private documentation reference')
+    if b'\0' in data:
+        errors.add(label + ': unexpected binary data')
 
 
 def git(root, *arguments):
@@ -53,109 +86,93 @@ def check_rules(metadata, errors):
         run('init', '-q', '--template=').check_returncode()
         for name, data in metadata.items():
             (Path(directory) / name).write_bytes(data)
-        reserved = ('.private', '.local', '.work')
-        ignored = run('check-ignore', '--no-index', '--', 'AGENTS.md', *(name + '/' for name in reserved))
+        if b'export-subst' in metadata['.gitattributes']:
+            errors.add('unexpected archive substitution')
+        reserved = [base + name for base in ('', 'src/') for name in ('.private', '.local', '.work')]
+        ignored = run('check-ignore', '--no-index', '--', *(name + '/' for name in reserved))
         if ignored.returncode != 1:
             ignored.check_returncode()
         excluded = ignored.stdout.decode().splitlines()
-        attrs = run('check-attr', '-z', 'export-ignore', '--', 'AGENTS.md', *reserved)
+        attrs = run('check-attr', '-z', 'export-ignore', '--', *reserved)
         attrs.check_returncode()
         values = attrs.stdout.decode().split('\0')[2::3]
-        if len(values) != 1 + len(reserved):
+        if len(values) != len(reserved):
             raise ValueError('incomplete Git attributes response')
-        if 'AGENTS.md' in excluded or values[0] == 'set':
-            errors.append('AGENTS.md must be public, not ignored or export-ignored')
-        for name, value in zip(reserved, values[1:]):
-            if name + '/' not in excluded:
-                errors.append('.gitignore: missing root exclusion for ' + name)
-            if value != 'set':
-                errors.append('.gitattributes: missing export exclusion for ' + name)
-
-
-def unsafe_link(path, links):
-    # Resolve only links in this snapshot. A link to "." can turn an apparently
-    # internal "link/../file" into a reference outside the checkout.
-    parent = path.parent
-    pending = list(reversed(links[path].parts))
-    followed = 1
-    while pending:
-        part = pending.pop()
-        if part.startswith('/') or part in RESERVED or part == '.git':
-            return True
-        if part == '..':
-            if parent == PurePosixPath('.'):
-                return True
-            parent = parent.parent
-        elif parent / part in links:
-            followed += 1
-            if followed > 40:  # Bound cycles and excessive symlink expansion.
-                return True
-            pending.extend(reversed(links[parent / part].parts))
-        else:
-            parent /= part
-    return False
+        for name, value in zip(reserved, values):
+            if name + '/' not in excluded or value != 'set':
+                errors.add('missing ignore or export exclusion for ' + name)
 
 
 def audit(root, revision=None):
+    errors = set()
+    commits = [None]
+    historical = set()
     if revision is not None:
-        commit = git(root, 'rev-parse', '--verify', '--end-of-options', revision + '^{commit}').decode().strip()
-        entries = git(root, 'ls-tree', '-rz', commit).split(b'\0')
-    else:
-        entries = git(root, 'ls-files', '--stage', '-z').split(b'\0')
-    errors = []
-    paths = set()
-    metadata = {}
-    links = {}
+        if git(root, 'rev-parse', '--is-shallow-repository').strip() != b'false':
+            raise ValueError('full history required')
+        obj = git(root, 'rev-parse', '--verify', '--end-of-options', revision + '^{object}').decode().strip()
+        while git(root, 'cat-file', '-t', obj).strip() == b'tag':
+            tag = git(root, 'cat-file', 'tag', obj)
+            check_content('tag', tag, errors)
+            obj = tag.splitlines()[0].split()[1].decode()
+        commits = git(root, 'rev-list', obj + '^{commit}').decode().splitlines()
+        # Older snapshots used different directories and required contributor notes.
+        # Only that reviewed history may use those paths.
+        base = '487458d997372f9ce349711d6f547ebacd61bbb2'
+        if subprocess.run(['git', '--no-replace-objects', '-C', str(root), 'cat-file', '-e', base],
+                          stderr=subprocess.DEVNULL).returncode == 0:
+            historical = set(git(root, 'rev-list', base).decode().splitlines())
+    seen = set()
+    checked_rules = set()
     with subprocess.Popen(['git', '--no-replace-objects', '-C', str(root), 'cat-file', '--batch'],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
-        for entry in filter(None, entries):
-            fields, raw_path = entry.split(b'\t', 1)
-            if revision is not None:
-                mode, stage_or_type, oid = fields.split()
+        for commit in commits:
+            if commit is None:
+                entries = git(root, 'ls-files', '--stage', '-z')
             else:
-                mode, oid, stage_or_type = fields.split()
-            path = raw_path.decode('utf-8', errors='surrogateescape')
-            parts = PurePosixPath(path).parts
-            paths.add(path)
-            if (any(part in RESERVED for part in parts) or parts[0] in LEGACY_ROOTS
-                    or any(part.startswith('.env.') and not part.endswith(('.example', '.sample', '.template'))
-                           for part in parts)
-                    or any(part.lower() in {'credentials.json', 'id_rsa', 'id_ed25519', '.netrc'} for part in parts)):
-                errors.append(path + ': reserved/private/local or unclassified path')
-                continue
-            if revision is None and stage_or_type != b'0':
-                errors.append(path + ': unresolved index entry')
-                continue
-            if mode == b'160000':
-                errors.append(path + ': gitlink requires explicit publication review')
-                continue
-            data = read_blob(batch, oid)
-            if SECRET.search(data):
-                errors.append(path + ': possible secret')
-            if mode == b'120000':
-                links[PurePosixPath(path)] = PurePosixPath(data.decode('utf-8', errors='surrogateescape'))
-            if path in ('.gitignore', '.gitattributes'):
-                if mode == b'120000':
-                    errors.append(path + ': Git rules must be regular files')
+                check_content(commit, git(root, 'cat-file', 'commit', commit), errors)
+                entries = git(root, 'ls-tree', '-rz', commit)
+            paths = set()
+            metadata = {}
+            for entry in filter(None, entries.split(b'\0')):
+                fields, raw_path = entry.split(b'\t', 1)
+                if commit is None:
+                    mode, oid, stage = fields.split()
+                    if stage != b'0':
+                        errors.add('unresolved index entry')
                 else:
-                    metadata[path] = data
+                    mode, _, oid = fields.split()
+                path = raw_path.decode('utf-8')
+                paths.add(path)
+                allowed = PUBLIC.fullmatch(path)
+                if commit in historical:
+                    allowed = allowed or HISTORICAL.fullmatch(path) or PUBLIC.fullmatch(
+                        re.sub(r'^(doc|test)s/', r'\1/', path))
+                if (not allowed or RESERVED.intersection(PurePosixPath(path).parts)
+                        or mode not in (b'100644', b'100755')):
+                    errors.add(path + ': unexpected path or file type')
+                    continue
+                if path in ('.gitignore', '.gitattributes'):
+                    metadata[path] = read_blob(batch, oid)
+                if (path, oid) not in seen:
+                    seen.add((path, oid))
+                    check_content(path, metadata[path] if path in metadata else read_blob(batch, oid), errors)
+            for required in ('LICENSE', 'VERSION', 'README.md', '.gitignore', '.gitattributes'):
+                if required not in paths:
+                    errors.add(required + ': required public file missing')
+            key = tuple(sorted(metadata.items()))
+            if len(metadata) == 2 and key not in checked_rules:
+                checked_rules.add(key)
+                check_rules(metadata, errors)
     if batch.returncode:
         raise ValueError('Git blob reader failed')
-    for path in links:
-        if unsafe_link(path, links):
-            errors.append(str(path) + ': symlink escapes public source or exceeds traversal limit')
-    for required in ('LICENSE', 'AGENTS.md', '.gitignore', '.gitattributes'):
-        if required not in paths:
-            errors.append(required + ': required public file missing')
-    if len(metadata) == 2:
-        check_rules(metadata, errors)
     email = subprocess.run(['git', '-C', str(root), 'config', '--show-scope', '-z', '--get-all', 'user.email'],
                            capture_output=True)
     if email.returncode != 1:
         email.check_returncode()
     if any(scope in (b'local', b'worktree') for scope in email.stdout.split(b'\0')[::2]):
-        errors.append('remove repository-local or worktree user.email override')
-    return errors
+        errors.add('remove repository-local or worktree user.email override')
+    return sorted(errors)
 
 
 def main():
@@ -163,7 +180,7 @@ def main():
     parser.add_argument('project', nargs='?', type=Path, default=Path.cwd())
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument('--staged', action='store_true', help='check index (the default)')
-    choice.add_argument('--revision', help='check a commit tree instead of the index')
+    choice.add_argument('--revision', help='check a revision and its ancestry instead of the index')
     args = parser.parse_args()
     root = Path(os.fsdecode(git(args.project, 'rev-parse', '--show-toplevel').removesuffix(b'\n')))
     errors = audit(root, args.revision)

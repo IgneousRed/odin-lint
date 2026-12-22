@@ -30,9 +30,9 @@ Replace `HEAD` with the outgoing revision if different:
 ```
 
 The staged check inspects indexed bytes, not unrelated ignored/untracked files.
-The revision check inspects that exact commit. Neither certifies the absence of
-all secrets or audits old ancestry: manually review the outgoing commits and
-content as well. The pre-push hook permits only explicitly approved main/release
+The revision check scans the full history of the specified commit or tag.
+Use a full checkout. Review outgoing changes manually too: the checks cannot
+identify every possible disclosure. The pre-push hook permits only explicitly approved main/release
 refs to the public destination; never mirror-push local recovery refs.
 When existing content is reclassified to lower visibility, identify affected
 owned history/tags, source archives and pinned consumers before coordinated
